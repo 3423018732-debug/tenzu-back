@@ -1,0 +1,303 @@
+schema_version: "1.0"
+artifact: change_guide
+artifact_id: scope:src/stories/stories/services/change-guide
+scope:
+  id: scope:src/stories/stories/services
+  kind: path
+  source: src/stories/stories/services/blocknote.py
+  docs_path: docs/agent/api/scopes/by-path/src/stories/stories/services/change-guide.yaml
+status: current
+evidence_mode: mixed
+last_validated: "2026-12-02"
+owners:
+  primary: scope:stories
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:architecture
+    - repo:dependency-rules
+    - repo:design-issues
+    - repo:invariants
+    - repo:project-intent
+    - repo:validation-baseline
+    - scope:src/stories/stories/services/contracts
+    - scope:src/stories/stories/services/testing-strategy
+  scopes:
+    - scope:stories
+    - scope:src/stories/stories/services
+  contracts:
+    - contract:blocknote-return-signature
+    - contract:blocknote-jsonl-protocol
+    - contract:blocknote-error-mapping
+    - contract:blocknote-conversion-semantics
+    - contract:blocknote-empty-content
+    - contract:blocknote-process-lifecycle
+    - contract:blocknote-exception-consistency
+evidence:
+  - id: ev:cg-blocknote-source
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: BlockNoteConverter
+    command: null
+    observation: "convert() mixes subprocess I/O (write/drain/readline), ERROR/EMPTY sentinel handling, hex/colon parsing and exception mapping in one method; close_process() kill path returns an un-awaited communicate() coroutine."
+    confidence: high
+  - id: ev:cg-blocknote-tests
+    kind: symbol
+    path: src/tests/stories/stories/test_service_blocknote.py
+    symbol: test_convert_empty_content_raises_runtime_error
+    command: null
+    observation: "14 characterization tests cover C1-C11: normal conversion (blocks/html/md), JSONL protocol, empty content (RuntimeError baseline), ERROR/EMPTY sentinel, empty stdout, broken pipe, read timeout, cleanup/kill."
+    confidence: high
+  - id: ev:cg-blocknote-run
+    kind: command
+    path: ~/tenzu-back-evidence/blocknote-before.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    observation: "Pre-refactor BlockNote contract suite: 14 passed in 13.02s."
+    confidence: high
+  - id: ev:cg-full-run
+    kind: command
+    path: ~/tenzu-back-evidence/refactor-before.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest -q
+    observation: "Pre-refactor full suite: 1574 passed, 1256 warnings in 40.16s."
+    confidence: high
+  - id: ev:cg-import-export-consumer
+    kind: symbol
+    path: src/tests/import_export/test_services_taiga.py
+    symbol: BlockNoteConverter
+    command: null
+    observation: "import_export consumer uses BlockNoteConverter(source_format='md') and retries on RuntimeError/BlockNoteEmptyOutputError/DatabaseError — a regression surface for exception mapping changes."
+    confidence: high
+unknowns:
+  - Whether ValueError from malformed hex/colon stdout should map to RuntimeError or BlockNoteScriptError is undecided; stage 2 must pick one and update contract:blocknote-exception-consistency.
+  - Whether write()-raised BrokenPipeError can be provoked against a real subprocess remains untested; the current characterization test uses a fake stream.
+  - repo:risk-register does not exist yet; forward refs risk:subprocess-resource-exhaustion, risk:conversion-data-loss, risk:cross-runtime-contract-drift, risk:crdt-fidelity remain unresolved.
+notes: >
+  Refactor design for src/stories/stories/services/blocknote.py. Human review decision
+  (2026-12-02): execute STAGE 1 ONLY — extract private helper functions and constants to
+  reduce convert() complexity. Stages 2 and 3 are deferred and recorded as follow-up
+  improvement items. Stage 1 must not change public exception types, return values,
+  conversion behavior, or process cleanup behavior, and must not modify or weaken
+  existing tests. This artifact contains no code edits; implementation routes through
+  the checklists below.
+change_workflows:
+  - id: blocknote-bugfix
+    kind: bug_fix
+    when: "exception mapping or subprocess lifecycle defect in blocknote.py"
+    route_to: issue:blocknote-close-process-unawaited-communicate
+    preserve_refs: [contract:blocknote-error-mapping, invariant:blocknote-exception-types]
+    owner_artifacts: [repo:design-issues, scope:src/stories/stories/services/contracts]
+    validation_refs: [command:pytest-blocknote]
+    decision: "deferred — stage 2/3 work; do not implement without new human review approval."
+  - id: blocknote-docs-update
+    kind: docs
+    when: "durable contract/invariant/testing/validation facts change"
+    owner_artifacts:
+      - scope:src/stories/stories/services/contracts
+      - repo:invariants
+      - scope:src/stories/stories/services/testing-strategy
+      - repo:validation-baseline
+    validation_refs: [command:pytest-blocknote, command:pytest]
+  - id: blocknote-refactor
+    kind: refactoring
+    when: "internal restructure of BlockNoteConverter.convert()/close_process()"
+    allowed_changes:
+      - "split convert() into private helper functions inside blocknote.py"
+      - "extract TIMEOUT=5 and --max-old-space-size=4096 to module constants (values unchanged)"
+    forbidden_changes:
+      - "public exception types"
+      - "return signature"
+      - "conversion behavior"
+      - "process cleanup behavior"
+      - "JSONL wire protocol"
+      - "empty-content behavior"
+      - "TIMEOUT / --max-old-space-size default values"
+      - "exception mapping changes (deferred stage 2)"
+      - "close_process() kill-path change (deferred stage 3)"
+      - "modifying or weakening existing tests"
+    owner_artifacts: [scope:src/stories/stories/services/contracts, repo:invariants]
+    validation_refs: [command:pytest-blocknote, command:pytest]
+    decision: "approved — stage 1 only (human review 2026-12-02)."
+  - id: blocknote-test-only
+    kind: test
+    when: "new characterization/regression test for blocknote.py"
+    owner_artifacts: [scope:src/stories/stories/services/testing-strategy]
+    validation_refs: [command:pytest-blocknote, command:pytest]
+    decision: "allowed only as additive coverage; never weaken or modify existing assertions."
+routing:
+  rules:
+    - id: route-blocknote-refactor
+      when: "focus is src/stories/stories/services/blocknote.py or adjacent services"
+      route_to: scope:src/stories/stories/services
+      workflow: blocknote-refactor
+      evidence_refs: [ev:cg-blocknote-source]
+    - id: route-blocknote-contract
+      when: "change touches JSONL wire format or public exception types"
+      route_to: contract:blocknote-jsonl-protocol + contract:blocknote-error-mapping
+      workflow: blocknote-docs-update
+      note: "forbidden in stage 1; requires ADR approval and refreshed characterization tests."
+    - id: route-blocknote-consumer
+      when: "change affects import_export or collaboration consumers"
+      route_to: component:task-queue + flow:collaboration-edit
+      workflow: blocknote-refactor
+      note: "regression-check tests/import_export/test_services_taiga.py and pycrdt Yjs consumers."
+doc_update_rules:
+  - change: "return signature, JSONL protocol, public exception types, conversion or cleanup behavior, empty-content behavior"
+    update: scope:src/stories/stories/services/contracts + repo:invariants
+    note: "forbidden_change — not in stage 1; requires ADR approval and refreshed characterization tests."
+  - change: "internal/external exception consistency resolved"
+    update: contract:blocknote-exception-consistency + invariant:blocknote-internal-external-exception-consistency + issue:blocknote-close-process-unawaited-communicate
+    note: "deferred stage 2/3 — do not apply until new human review approval; must_resolve stays open."
+  - change: "test coverage or risk-to-test facts"
+    update: scope:src/stories/stories/services/testing-strategy
+    note: "close gap:blocknote-error-paths only after stages 2-3 are approved and land."
+  - change: "command status or validation runs"
+    update: repo:validation-baseline
+    note: "after stage 1: record post-stage-1 command:pytest-blocknote and command:pytest runs as new validation_runs entries."
+  - change: "deferred improvement items"
+    update: scope:src/stories/stories/services/change-guide
+    note: "keep deferred_improvements current until stages 2-3 are approved or cancelled."
+refactor_design:
+  id: blocknote-behavior-preserving-refactor
+  decision: "Stage 1 only (2026-12-02 human review); stages 2-3 deferred as follow-up improvement items."
+  design_issue_refs:
+    - issue:blocknote-close-process-unawaited-communicate
+    - contract:blocknote-exception-consistency
+    - invariant:blocknote-internal-external-exception-consistency
+    - issue:no-boundary-enforcement
+    - issue:missing-slo-metrics-tracing
+  dependency_rule_refs:
+    - rule:intra-app-layering
+    - rule:shared-agnostic
+  preserve_behavior_expectations:
+    contracts:
+      - contract:blocknote-return-signature
+      - contract:blocknote-jsonl-protocol
+      - contract:blocknote-error-mapping
+      - contract:blocknote-conversion-semantics
+      - contract:blocknote-empty-content
+      - contract:blocknote-process-lifecycle
+    invariants:
+      - invariant:blocknote-return-signature
+      - invariant:blocknote-jsonl-protocol
+      - invariant:blocknote-exception-types
+      - invariant:blocknote-empty-content-pending
+  preserve_quality_expectations:
+    - artifact_ref: repo:project-intent
+      name: Security
+      expectation: "Keep subprocess resource bounds unchanged (--max-old-space-size=4096, limit=sys.maxsize); do not widen input acceptance."
+    - artifact_ref: repo:project-intent
+      name: Real-time collaboration
+      expectation: "Yjs binary output must stay byte-equivalent for flow:collaboration-edit consumers."
+    - artifact_ref: repo:project-intent
+      name: Reliability
+      expectation: "Documented exceptions and subprocess cleanup (no zombies) per contract:blocknote-process-lifecycle."
+    - artifact_ref: repo:project-intent
+      name: Maintainability
+      expectation: "Stage 1 reduces convert() complexity; keep type hints and layering per rule:intra-app-layering."
+    - artifact_ref: repo:project-intent
+      name: Observability
+      expectation: "Keep logger.error on sentinel and logger.warning on leftover pipe data; stderr detail must stay in exception messages."
+  characterization_tests:
+    - path: src/tests/stories/stories/test_service_blocknote.py
+      items: 14
+      notes: "C1-C11 baseline incl. test_convert_empty_content_raises_runtime_error, test_convert_broken_pipe_on_write_leaks_broken_pipe_error, test_close_process_timeout_kills_process. Must pass UNCHANGED in stage 1."
+      evidence_refs: [ev:cg-blocknote-tests, ev:cg-blocknote-run]
+    - path: src/tests/import_export/test_services_taiga.py
+      items: null
+      notes: "Consumer regression for RuntimeError/BlockNoteEmptyOutputError retry semantics."
+      evidence_refs: [ev:cg-import-export-consumer]
+  validation_refs:
+    - command:pytest-blocknote
+    - command:pytest
+    - command:makemigrations-check
+    - val-run-blocknote-contract-before
+    - val-run-full-suite-refactor-before
+  deferred_improvements:
+    - id: defer-blocknote-exception-consistency
+      stage: 2
+      title: Consolidate exception mapping (write()/parse paths)
+      refs: [contract:blocknote-exception-consistency, invariant:blocknote-internal-external-exception-consistency]
+      reason: Human review deferred this behavioral change; keep must_resolve records open.
+    - id: defer-blocknote-kill-path-await
+      stage: 3
+      title: Fix close_process() kill path un-awaited communicate() coroutine
+      refs: [issue:blocknote-close-process-unawaited-communicate, contract:blocknote-process-lifecycle, contract:blocknote-error-mapping]
+      reason: Human review deferred this lifecycle fix; characterization test test_close_process_timeout_kills_process stays as-is.
+  rollback: >
+    Stage 1 is a pure internal restructure; rollback is `git revert <stage-commit>` plus
+    git-restore of any YAML artifacts updated in the same stage, then re-run
+    command:pytest-blocknote (expect 14 passed) and command:pytest (expect 1574 passed).
+    No DB schema, serialization format, or migration changes are in scope, and conversion
+    is stateless (Yjs bytes are derived data), so no data rollback is needed.
+    Abort-and-revert gate: any characterization test failure or any diff to
+    src/tests/stories/stories/test_service_blocknote.py stops the stage.
+checklists:
+  - id: checklist:blocknote-refactor-stages
+    order: 1
+    title: "BlockNote behavior-preserving refactor — staged plan (stage 1 approved)"
+    status: planned
+    steps:
+      - order: 0
+        name: Baseline freeze
+        decision: approved
+        description: "Re-run command:pytest-blocknote (expect 14 passed) and command:pytest (expect 1574 passed); compare against val-run-blocknote-contract-before and val-run-full-suite-refactor-before. No code change."
+        validation_refs: [command:pytest-blocknote, command:pytest, val-run-blocknote-contract-before, val-run-full-suite-refactor-before]
+        rollback: none
+      - order: 1
+        name: Mechanical extraction (no semantics)
+        decision: approved
+        description: "Split convert() into private helper functions (write request, read response, parse response) inside blocknote.py; hoist TIMEOUT=5 and --max-old-space-size=4096 to module constants with identical defaults. Keep helpers in the services layer (rule:intra-app-layering), do not touch commons/base (rule:shared-agnostic). Public exception types, return signature, conversion behavior and process cleanup behavior stay byte-for-byte identical; no test files are modified."
+        validation_refs: [command:pytest-blocknote, command:pytest]
+        rollback: git revert stage commit
+      - order: 2
+        name: Exception mapping consolidation (must_resolve)
+        decision: deferred
+        description: "DEFERRED per human review 2026-12-02 — do not implement. Would wrap stdin.write() so write()-raised BrokenPipeError maps to RuntimeError and decide ValueError mapping for malformed hex/colon output; would flip test_convert_broken_pipe_on_write_leaks_broken_pipe_error to expect RuntimeError."
+        validation_refs: [command:pytest-blocknote, command:pytest]
+        rollback: not applicable while deferred
+      - order: 3
+        name: Subprocess lifecycle kill-path fix
+        decision: deferred
+        description: "DEFERRED per human review 2026-12-02 — do not implement. Would change the close_process() timeout branch to `return await self._process.communicate()` so the kill path surfaces the documented RuntimeError with no un-awaited coroutine (issue:blocknote-close-process-unawaited-communicate)."
+        validation_refs: [command:pytest-blocknote, command:pytest]
+        rollback: not applicable while deferred
+      - order: 4
+        name: Full regression and artifact update (stage 1 scope)
+        decision: approved
+        description: "After stage 1: run command:pytest (expect 1574+ passed) and command:makemigrations-check; verify import_export consumer tests; update repo:validation-baseline with post-stage-1 validation_runs only. Keep contracts/invariants/design-issues/testing-strategy unchanged (stages 2-3 deferred; contract:blocknote-exception-consistency stays must_resolve and issue:blocknote-close-process-unawaited-communicate stays open)."
+        validation_refs: [command:pytest, command:makemigrations-check]
+        rollback: git revert stage commit
+    evidence_refs: [ev:cg-blocknote-source, ev:cg-blocknote-tests, ev:cg-blocknote-run, ev:cg-full-run]
+  - id: checklist:blocknote-rollback
+    order: 2
+    title: "BlockNote stage 1 rollback procedure"
+    status: planned
+    steps:
+      - order: 0
+        name: Revert code and artifacts
+        description: "`git revert <stage-commit>`; git-restore YAML artifacts changed in the same stage (change-guide/validation-baseline only for stage 1)."
+      - order: 1
+        name: Re-verify baseline
+        description: "Re-run command:pytest-blocknote (expect 14 passed) and command:pytest (expect 1574 passed); any mismatch means the revert was incomplete."
+      - order: 2
+        name: Confirm no test or data effects
+        description: "Confirm no diff remains in src/tests/stories/stories/test_service_blocknote.py, no schema/migration/serialization changes, and the Node script plus Yjs consumers were not touched."
+    evidence_refs: [ev:cg-blocknote-run, ev:cg-full-run]
+  - id: checklist:blocknote-final-verification
+    order: 3
+    title: "BlockNote stage 1 final verification"
+    status: planned
+    steps:
+      - order: 0
+        name: Characterization gate
+        description: "command:pytest-blocknote passes with the same 14 items and zero test-file diff; no characterization test was modified or weakened."
+      - order: 1
+        name: Full suite gate
+        description: "command:pytest passes (1574+ passed); warnings stay at the triaged baseline of 1256 or fewer."
+      - order: 2
+        name: Behavior equivalence gate
+        description: "Public exception types, return signature, conversion behavior and process cleanup behavior unchanged (contracts/invariants untouched); flow:collaboration-edit Yjs bytes and import_export tests green."
+    evidence_refs: [ev:cg-blocknote-run, ev:cg-full-run, ev:cg-import-export-consumer]

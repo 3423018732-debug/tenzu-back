@@ -1,0 +1,280 @@
+schema_version: "1.0"
+artifact: invariants
+artifact_id: repo:invariants
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/invariants.yaml
+status: current
+evidence_mode: observed
+last_validated: "2026-12-02"
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+    - repo:architecture
+    - repo:data-model
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:inv-uuid
+    kind: symbol
+    path: src/base/db/models/__init__.py
+    symbol: BaseDBModel
+    command: null
+    observation: "Primary keys are UUIDv7 (uuid.uuid7, editable=False, non-auto int), unique per record."
+    confidence: high
+  - id: ev:inv-occ
+    kind: symbol
+    path: src/base/occ/repositories.py
+    symbol: update
+    command: null
+    observation: "Optimistic locking: version increments via F('version')+1; protected attributes only updated when id+version match (aupdate returns affected count)."
+    confidence: high
+  - id: ev:inv-ref-seq
+    kind: symbol
+    path: src/projects/references/__init__.py
+    symbol: get_new_project_reference_id
+    command: null
+    observation: "Per-project PostgreSQL sequence generates monotonically increasing story refs; uniqueness enforced by (project, ref) constraint."
+    confidence: high
+  - id: ev:inv-slug-unique
+    kind: symbol
+    path: src/commons/utils/slug.py
+    symbol: sync_slug_on_save
+    command: null
+    observation: "Slug uniqueness maintained via slugify_uniquely_for_queryset with incremental suffix on save; backed by DB UniqueConstraints (project+slug)."
+    confidence: high
+  - id: ev:inv-permissions
+    kind: symbol
+    path: src/permissions/__init__.py
+    symbol: check_permissions
+    command: null
+    observation: "Authorization gating centralized in async check_permissions; permissions carry dependency relations (e.g., DELETE_MEMBER requires CREATE_MODIFY_MEMBER)."
+    confidence: high
+  - id: ev:inv-permissions-deps
+    kind: symbol
+    path: src/permissions/choices.py
+    symbol: PermissionsBase.dependencies
+    command: null
+    observation: "Permission dependency graph encoded per permissions class (e.g., MODIFY_STORY requires VIEW_STORY)."
+    confidence: high
+  - id: ev:inv-softdelete
+    kind: symbol
+    path: src/base/db/models/mixins.py
+    symbol: DeletedMetaInfoMixin
+    command: null
+    observation: "Soft-delete via deleted_by/deleted_at mixins preserves audit/recovery rather than hard delete."
+    confidence: high
+  - id: ev:inv-storage-restrict
+    kind: symbol
+    path: src/attachments/models.py
+    symbol: Attachment.storaged_object
+    command: null
+    observation: "Attachment -> StoragedObject FK uses on_delete=RESTRICT to prevent orphaned files."
+    confidence: high
+  - id: ev:inv-cascade
+    kind: symbol
+    path: src/workspaces/workspaces/models.py
+    symbol: Workspace
+    command: null
+    observation: "Project -> Workspace and Story -> Project FKs use CASCADE so deleting a parent removes children."
+    confidence: high
+  - id: ev:inv-token-rotation
+    kind: symbol
+    path: src/configurations/settings.py
+    symbol: NINJA_JWT
+    command: null
+    observation: "JWT refresh rotation (ROTATE_REFRESH_TOKENS) with blacklist-after-rotation and update-last-login."
+    confidence: high
+  - id: ev:inv-feed-exclusion
+    kind: symbol
+    path: src/feeds/models.py
+    symbol: FeedItem
+    command: null
+    observation: "FeedItem uses ExclusionConstraint on active_period DateTimeTZRange to prevent overlapping active periods."
+    confidence: high
+  - id: ev:inv-fetch-raise
+    kind: symbol
+    path: src/base/db/models/__init__.py
+    symbol: BaseDBManager
+    command: null
+    observation: "BaseDBManager get_queryset uses fetch_mode(FETCH_RAISE), so lazy access to a deleted/missing row raises instead of silently succeeding."
+    confidence: high
+  - id: ev:inv-blocknote-return
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: convert
+    command: null
+    observation: "convert() returns tuple[str, bytes, str | None]: (object_id_str, binary_yjs_data, json_block_data); json_block_data is None when source_format is None."
+    confidence: high
+  - id: ev:inv-blocknote-protocol
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: convert
+    command: null
+    observation: "JSONL wire protocol: stdin gets one orjson line ({id, content}); stdout returns object_id:hex_yjs[:hex_block] with ERROR/EMPTY sentinels on failure."
+    confidence: high
+  - id: ev:inv-blocknote-errors
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: BlockNoteScriptError
+    command: null
+    observation: "Public exception contract: BlockNoteScriptError (ERROR/EMPTY), BlockNoteEmptyOutputError (empty stdout), RuntimeError (broken pipe / timeout)."
+    confidence: high
+  - id: ev:inv-blocknote-empty-baseline
+    kind: command
+    path: ~/tenzu-back-evidence/blocknote-before.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    observation: "14 passed in 13.02s; test_convert_empty_content_raises_runtime_error locks empty-content behavior: content='' raises RuntimeError ('terminated unexpectedly', returncode -15)."
+    confidence: high
+  - id: ev:inv-blocknote-write-unguarded
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: convert
+    command: null
+    observation: "stdin.write() and str.split/bytes.fromhex are outside try/except, so BrokenPipeError/ValueError can leak unmapped, inconsistent with the RuntimeError mapping applied to drain()/readline()."
+    confidence: high
+unknowns:
+  - Cross-entity consistency rules beyond DB constraints are not centrally documented; many invariants live only as Django Meta constraints/indexes scattered across models.
+  - No code-level enumeration of Story's terminal/non-terminal statuses; workflow status semantics are data-defined per project, not constrained in code.
+  - Invariant test coverage is unknown (formal test mapping deferred to Pass 10 testing-strategy).
+  - BlockNote empty-content (content="") behavior is now confirmed by the baseline test test_convert_empty_content_raises_runtime_error: RuntimeError after the EMPTY-sentinel hang and subprocess termination (returncode -15).
+  - BlockNote stdin.write()/str.split/bytes.fromhex exception paths are unguarded, creating an internal/external exception-consistency gap to resolve during refactor.
+notes: >
+  Correctness invariants center on UUIDv7 identity, optimistic offline locking (version),
+  per-project reference sequences, slug/name uniqueness, and authorization dependency rules.
+  Recovery/audit invariants rest on soft-delete mixins, RESTRICT vs CASCADE foreign keys,
+  and JWT rotation/blacklisting. These should be referenced by data-flow (Pass on flows)
+  and risk-register (Pass 5) artifacts.
+invariants:
+  - id: invariant:uuidv7-identity
+    name: UUIDv7 primary key identity
+    rule: "Every persisted entity has a non-null immutable UUIDv7 primary key, not exposed raw (base64-encoded in API)."
+    kind: correctness
+    enforcement: "src/base/db/models/__init__.py (BaseDBModel.id default=uuid.uuid7, editable=False)."
+    forbidden_states: "Missing/duplicate/non-UUID primary key."
+    evidence_refs: [ev:inv-uuid]
+  - id: invariant:optimistic-locking-version
+    name: Optimistic version increment
+    rule: "Any update to versioned (Story) entities increments version via F() expression; updates to protected attributes require the caller's version to match current."
+    kind: correctness
+    enforcement: "src/base/occ/repositories.py (occ.update with protected_attrs + current_version filter)."
+    forbidden_states: "Silent lost update when protected attributes changed concurrently; return False"
+    evidence_refs: [ev:inv-occ]
+  - id: invariant:per-project-ref-unique
+    name: Per-project story reference uniqueness
+    rule: "Story refs are unique within a project and assigned monotonically from a per-project PostgreSQL sequence."
+    kind: correctness
+    enforcement: "src/projects/references/__init__.py + ProjectReferenceMixin (UniqueConstraint project+ref)."
+    forbidden_states: "Duplicate ref within a project; ref gaps are tolerable but uniqueness mandatory."
+    evidence_refs: [ev:inv-ref-seq]
+  - id: invariant:slug-unique-per-scope
+    name: Slug uniqueness per owner
+    rule: "Slugs (workflow, role, template) are unique within their owner (project/workspace) and sync to name on save with incremental suffix on collision."
+    kind: correctness
+    enforcement: "src/commons/utils/slug.py + Django UniqueConstraint on (project|workflow, slug)."
+    forbidden_states: "Two records with the same slug under the same owner."
+    evidence_refs: [ev:inv-slug-unique]
+  - id: invariant:permission-dependency
+    name: Permission dependency ordering
+    rule: "Granting a derived permission implies its required (dependency) permission(s) are present (e.g., MODIFY_STORY requires VIEW_STORY)."
+    kind: security
+    enforcement: "src/permissions/choices.py dependencies() + src/permissions/__init__.py check_permissions."
+    forbidden_states: "A role holding a derived permission without its prerequisite."
+    evidence_refs: [ev:inv-permissions, ev:inv-permissions-deps]
+  - id: invariant:authorization-gate
+    name: Centralized authorization gate
+    rule: "All protected API/WebSocket operations route through async check_permissions; no endpoint bypasses permission checks."
+    kind: security
+    enforcement: "src/permissions/__init__.py check_permissions; consumed by NinjaAPI auth and EventConsumer."
+    forbidden_states: "An authenticated-but-unauthorized caller reading/mutating another tenant's data."
+    evidence_refs: [ev:inv-permissions]
+  - id: invariant:soft-delete-audit
+    name: Soft-delete audit trail
+    rule: "Deletable user-content (comments, storaged objects) is soft-deleted (deleted_by/deleted_at) instead of hard-erased, preserving audit/recovery."
+    kind: recovery
+    enforcement: "src/base/db/models/mixins.py DeletedMetaInfoMixin."
+    forbidden_states: "Hard deletion that silently removes audit history for soft-deletable entities."
+    evidence_refs: [ev:inv-softdelete]
+  - id: invariant:attachment-storage-restrict
+    name: Attachment storage referential integrity
+    rule: "A StoragedObject referenced by an Attachment cannot be deleted (RESTRICT), preventing dangling file references."
+    kind: recovery
+    enforcement: "src/attachments/models.py (Attachment.storaged_object on_delete=RESTRICT)."
+    forbidden_states: "Attachment pointing to a purged StoragedObject."
+    evidence_refs: [ev:inv-storage-restrict]
+  - id: invariant:cascade-tenant-cleanup
+    name: Cascade tenant cleanup
+    rule: "Deleting a Workspace cascades to Projects; deleting a Project cascades to Stories (and other children), leaving no orphans."
+    kind: correctness
+    enforcement: "src/workspaces/workspaces/models.py and src/projects/projects/models.py (FK on_delete=CASCADE)."
+    forbidden_states: "Orphaned projects/stories after parent deletion."
+    evidence_refs: [ev:inv-cascade]
+  - id: invariant:token-rotation-blacklist
+    name: JWT rotation and blacklist
+    rule: "On refresh, the old refresh token is blacklisted (BLACKLIST_AFTER_ROTATION) and last-login updated; blacklisted tokens rejected."
+    kind: security
+    enforcement: "src/configurations/settings.py NINJA_JWT + src/ninja_jwt/token_blacklist/models.py."
+    forbidden_states: "A rotated/blacklisted token being accepted for authentication."
+    evidence_refs: [ev:inv-token-rotation]
+  - id: invariant:feed-period-no-overlap
+    name: Feed active period non-overlap
+    rule: "FeedItem active_period ranges must not overlap for equivalent items (ExclusionConstraint on DateTimeTZRange)."
+    kind: correctness
+    enforcement: "src/feeds/models.py (ExclusionConstraint)."
+    forbidden_states: "Two overlapping active feed items of the same type/scope."
+    evidence_refs: [ev:inv-feed-exclusion]
+  - id: invariant:strict-fetch-mode
+    name: Strict fetch (fail on missing row)
+    rule: "ORM querysets use FETCH_RAISE so lazy field access on a deleted/missing row raises rather than returning None silently."
+    kind: correctness
+    enforcement: "src/base/db/models/__init__.py BaseDBManager.get_queryset."
+    forbidden_states: "Reading a deleted row succeeding silently via lazy load."
+    evidence_refs: [ev:inv-fetch-raise]
+  - id: invariant:blocknote-return-signature
+    name: BlockNote return signature stability
+    rule: "BlockNoteConverter.convert() must always return tuple[str, bytes, str | None] in the order (object_id_str, binary_yjs_data, json_block_data), with json_block_data=None when source_format is None."
+    kind: correctness
+    enforcement: "src/stories/stories/services/blocknote.py convert() return statement; contract:blocknote-return-signature."
+    forbidden_states: "Returning a partial/None tuple, reordering fields, or emitting json_block_data when source_format is None."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:inv-blocknote-return]
+  - id: invariant:blocknote-jsonl-protocol
+    name: BlockNote JSONL wire protocol stability
+    rule: "The stdin JSON line ({id, content}) and stdout object_id:hex_yjs[:hex_block] formats, including ERROR/EMPTY sentinels, must remain byte-identical across refactor."
+    kind: correctness
+    enforcement: "src/stories/stories/services/blocknote.py + src/scripts/convert_blocknote.mjs; contract:blocknote-jsonl-protocol."
+    forbidden_states: "Changing field order, delimiters, or sentinel tokens; altering the hex encoding."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:inv-blocknote-protocol]
+  - id: invariant:blocknote-exception-types
+    name: BlockNote public exception type stability
+    rule: "The public exception mapping (BlockNoteScriptError, BlockNoteEmptyOutputError, RuntimeError) and their trigger conditions must stay unchanged."
+    kind: correctness
+    enforcement: "src/stories/stories/services/blocknote.py; contract:blocknote-error-mapping."
+    forbidden_states: "Renaming/removing a public exception type or changing which condition raises which type."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:inv-blocknote-errors]
+  - id: invariant:blocknote-internal-external-exception-consistency
+    name: BlockNote internal/external exception consistency
+    rule: "Internal subprocess I/O errors must be consistently mapped to the documented public exceptions (RuntimeError); no raw BrokenPipeError/ValueError may leak where its sibling paths are wrapped."
+    kind: correctness
+    enforcement: "src/stories/stories/services/blocknote.py convert(); currently write()/split()/fromhex() are unguarded (gap)."
+    forbidden_states: "A raw BrokenPipeError/ValueError escaping convert() where drain()/readline() paths would raise RuntimeError."
+    refactor_rule: must_resolve
+    evidence_refs: [ev:inv-blocknote-write-unguarded]
+  - id: invariant:blocknote-empty-content-pending
+    name: BlockNote empty-content behavior (confirmed)
+    rule: "Empty content (content='') raises RuntimeError ('terminated unexpectedly') after the Node EMPTY sentinel hangs with no stderr and the subprocess is terminated (returncode -15); baseline-locked by test_convert_empty_content_raises_runtime_error."
+    kind: correctness
+    enforcement: "src/tests/stories/stories/test_service_blocknote.py (test_convert_empty_content_raises_runtime_error); contract:blocknote-empty-content."
+    forbidden_states: "Returning empty bytes or raising BlockNoteEmptyOutputError for content=''; altering the RuntimeError/termination behavior without updating the baseline test."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:inv-blocknote-empty-baseline, ev:inv-blocknote-errors]

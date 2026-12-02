@@ -1,0 +1,152 @@
+schema_version: "1.0"
+artifact: project_intent
+artifact_id: repo:project-intent
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/project-intent.yaml
+status: current
+evidence_mode: mixed
+last_validated: null
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:intent-readme
+    kind: doc
+    path: README.md
+    symbol: null
+    command: null
+    observation: Tenzu described as an open-source companion tool to launch digital projects; mission is knowledge sharing to make informed decisions.
+    confidence: high
+  - id: ev:intent-publiccode
+    kind: doc
+    path: publiccode.yml
+    symbol: null
+    command: null
+    observation: Short description "Lightweight project management tool for agile teams"; categories include agile/collaboration/workflow-management; developmentStatus stable.
+    confidence: high
+  - id: ev:intent-features
+    kind: doc
+    path: README.md
+    symbol: null
+    command: null
+    observation: "Features list: project spaces, KANBAN, dark theme/multi-language, live collaborative editing, Scrum/issue tracking coming 2026."
+    confidence: high
+  - id: ev:intent-settings
+    kind: symbol
+    path: src/configurations/conf/__init__.py
+    symbol: Settings
+    command: null
+    observation: Business limits encoded in settings (MAX_NUM_WORKFLOWS=8, MAX_STORY_TAGS_PER_PROJECT=200, DEFAULT_PROJECT_TEMPLATE=kanban, pagination).
+    confidence: high
+  - id: ev:intent-api
+    kind: symbol
+    path: src/configurations/api.py
+    symbol: api
+    command: null
+    observation: Domain routers (projects, stories, workflows, workspaces, users, etc.) confirm product surface.
+    confidence: high
+unknowns:
+  - Explicit success metrics (KPIs) are not documented in the repo; inferred from product statement only.
+  - Target user segmentation beyond "project actors (Techs, Product, Designers, Leaders)" is not enumerated in-code.
+  - Non-goals are largely implicit; "Scrum and issue tracking" is explicitly deferred to 2026 (a near-term non-goal).
+  - Prioritized nonfunctional attributes (e.g., scale targets) are not documented; reliability/security expectations inferred from settings (Sentry, JWT, TLS, Argon2).
+notes: >
+  Product intent is strongly recoverable from README/publiccode; nonfunctional priorities
+  are inferred from framework and settings rather than explicit product documentation.
+intent:
+  product_goal: >
+    Tenzu is an open-source companion tool to launch digital projects, helping everyone in a
+    project team (Techs, Product, Designers, Leaders) share knowledge and learnings to make
+    informed decisions, via lightweight project spaces and customisable kanban boards.
+  target_users:
+    - "Developers / tech team members"
+    - "Product managers"
+    - "Designers"
+    - "Team leads / leaders"
+  primary_journeys:
+    - Create and organize a workspace and project spaces.
+    - Set up and manage kanban boards with custom statuses.
+    - Create, assign, comment on, and tag stories/tickets.
+    - Collaborate live on tickets in real time.
+    - Track project knowledge via activity feeds and notifications.
+    - Import/export project data.
+  must_have_features:
+    - "Project spaces organized by workspace"
+    - "Kanban boards with custom statuses"
+    - "Stories/tickets with assignments, comments, attachments, and tags"
+    - "Workflows/status definitions"
+    - "Workspace and project memberships and invitations"
+    - "User authentication (JWT, social/OIDC/SAML/LDAP)"
+    - "Real-time collaborative editing and events (WebSocket/pubsub)"
+    - "Notifications and activity feeds"
+  non_goals:
+    - "Scrum and issue tracking are deferred to 2026 (not current scope)"
+    - "Not yet ready to receive external source code contributions (per CONTRIBUTING.md)"
+  constraints:
+    - "Django + Django Ninja backend stack; PostgreSQL, Redis, S3-compatible storage"
+    - "AGPLv3 license"
+    - "Companion frontend (tenzu-front) required for full app"
+    - "Business caps: MAX_NUM_WORKFLOWS=8, MAX_STORY_TAGS_PER_PROJECT=200, pagination 10/100"
+    - "TENZU_-prefixed environment configuration via pydantic-settings"
+  assumptions:
+    - "Project targets agile/lean teams migrating from tools like Taiga"
+    - "Real-time collaboration via WebSocket (channels + redis / pycrdt) is a core product expectation"
+    - "Production deployment on Kubernetes with TLS-terminating reverse proxy (Caddy)"
+  open_questions:
+    - "What are the target scale/reliability SLOs (users per workspace, board size, concurrent editors)?"
+    - "What are the explicit nonfunctional priorities and their measurable targets?"
+    - "What are the defined success metrics/KPIs for adoption and retention?"
+    - "Is multi-tenancy hard isolation required, or is soft (workspace-bound) isolation sufficient?"
+  quality_attributes:
+    - name: Security
+      priority: high
+      scenario: "Authenticated users can only access data they are authorized to see; secret key and tokens are protected."
+      target: null
+      tradeoff_notes: "Strong defaults observed (Argon2 hashing, JWT rotation/blacklist, TLS, CSRF/CORS controls)."
+    - name: Real-time collaboration
+      priority: high
+      scenario: "Multiple users see each other's edits in real time without blocking."
+      target: null
+      tradeoff_notes: "Backed by channels+redis pubsub and pycrdt-websocket."
+    - name: Reliability
+      priority: medium
+      scenario: "Background jobs and events continue to process under load; errors are reported via Sentry."
+      target: null
+      tradeoff_notes: "Sentry integration and procrastinate worker observed; no SLO target documented."
+    - name: Maintainability
+      priority: medium
+      scenario: "Strict typing (mypy, django-stubs) and pre-commit/ruff keep the large codebase maintainable."
+      target: null
+      tradeoff_notes: "No explicit lint thresholds documented."
+    - name: Observability
+      priority: medium
+      scenario: "Errors and logs are correlated via JSON logging and Sentry."
+      target: null
+      tradeoff_notes: "python-json-logger and sentry-sdk are dependencies."
+  operating_constraints:
+    - "PostgreSQL 17 (dev) for relational storage"
+    - "Redis for pubsub/events and task queue"
+    - "S3-compatible object storage (MinIO in dev)"
+    - "Background worker via procrastinate"
+    - "ASGI server (daphne/granian/uvicorn) for WebSocket support"
+    - "Docker Compose dev environment orchestrated by go-task"
+  success_metrics:
+    - "Availability/uptime of the API (inferred; not enumerated)"
+    - "Error volume tracked via Sentry"
+    - "Test coverage reported in CI"
+  risk_areas:
+    - "Real-time collaboration correctness/concurrency under load"
+    - "Multi-tenant authorization and data isolation"
+    - "Large codebase with many domains and strict typing; regression risk during migration (Django 6.1)"
+    - "Auth surface breadth (JWT + social/OIDC/SAML/LDAP)"
+    - "Data import/export integrity and high attachment upload sizes"

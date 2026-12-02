@@ -1,0 +1,170 @@
+schema_version: "1.0"
+artifact: scopes
+artifact_id: repo:scopes
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/scopes.yaml
+status: current
+evidence_mode: observed
+last_validated: null
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts: []
+  scopes: []
+  contracts: []
+evidence:
+  - id: ev:scopes-src-tree
+    kind: file-tree
+    path: src/
+    symbol: null
+    command: null
+    observation: Top-level Django apps under src/ map directly to domain modules.
+    confidence: high
+  - id: ev:scopes-api-registration
+    kind: symbol
+    path: src/configurations/api.py
+    symbol: api.add_router
+    command: null
+    observation: Routers are registered per domain (projects, stories, users, notifications, feeds, workspaces, workflows, import_export, auth, system, storage).
+    confidence: high
+unknowns:
+  - No explicit scope configuration exists in the repo; scopes are inferred from the Django app directory layout and router registration.
+notes: >
+  Focus for this pass is repo-wide. Domains are derived from the src/ app layout and
+  the router registration table in src/configurations/api.py. No nested path-scope
+  domains are established yet beyond these top-level application modules.
+scopes:
+  - id: scope:repo
+    name: Tenzu backend (repo root)
+    kind: repo
+    description: Root scope covering the entire Django/Django-Ninja backend.
+    docs_path: docs/agent/api/repo/scopes.yaml
+    owners: [scope:repo]
+    evidence_refs: [ev:scopes-src-tree]
+  - id: scope:projects
+    name: Projects
+    kind: domain
+    description: Project spaces, memberships, and invitations.
+    docs_path: docs/agent/api/scopes/by-domain/projects/scopes.yaml
+    owners: [scope:projects]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:stories
+    name: Stories
+    kind: domain
+    description: Tickets/stories with assignments, comments, attachments, and tags.
+    docs_path: docs/agent/api/scopes/by-domain/stories/scopes.yaml
+    owners: [scope:stories]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:workflows
+    name: Workflows
+    kind: domain
+    description: Board statuses and workflow definitions backing kanban.
+    docs_path: docs/agent/api/scopes/by-domain/workflows/scopes.yaml
+    owners: [scope:workflows]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:workspaces
+    name: Workspaces
+    kind: domain
+    description: Top-level workspace organization with memberships and invitations.
+    docs_path: docs/agent/api/scopes/by-domain/workspaces/scopes.yaml
+    owners: [scope:workspaces]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:users
+    name: Users
+    kind: domain
+    description: User accounts, profile, events.
+    docs_path: docs/agent/api/scopes/by-domain/users/scopes.yaml
+    owners: [scope:users]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:auth
+    name: Auth
+    kind: domain
+    description: JWT and social/OIDC/SAML/LDAP authentication.
+    docs_path: docs/agent/api/scopes/by-domain/auth/scopes.yaml
+    owners: [scope:auth]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:notifications
+    name: Notifications
+    kind: domain
+    description: Notification events and delivery.
+    docs_path: docs/agent/api/scopes/by-domain/notifications/scopes.yaml
+    owners: [scope:notifications]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:feeds
+    name: Feeds
+    kind: domain
+    description: Activity feeds and feed items.
+    docs_path: docs/agent/api/scopes/by-domain/feeds/scopes.yaml
+    owners: [scope:feeds]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:import_export
+    name: Import/Export
+    kind: domain
+    description: Data import and export flows.
+    docs_path: docs/agent/api/scopes/by-domain/import_export/scopes.yaml
+    owners: [scope:import_export]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:attachments
+    name: Attachments
+    kind: domain
+    description: File attachments for stories.
+    docs_path: docs/agent/api/scopes/by-domain/attachments/scopes.yaml
+    owners: [scope:attachments]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:comments
+    name: Comments
+    kind: domain
+    description: Comments on stories.
+    docs_path: docs/agent/api/scopes/by-domain/comments/scopes.yaml
+    owners: [scope:comments]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:events
+    name: Events
+    kind: domain
+    description: Real-time events / pubsub (channels + redis).
+    docs_path: docs/agent/api/scopes/by-domain/events/scopes.yaml
+    owners: [scope:events]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:tasksqueue
+    name: Task queue
+    kind: domain
+    description: Background jobs via procrastinate.
+    docs_path: docs/agent/api/scopes/by-domain/tasksqueue/scopes.yaml
+    owners: [scope:tasksqueue]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:system
+    name: System
+    kind: domain
+    description: System endpoints including healthcheck.
+    docs_path: docs/agent/api/scopes/by-domain/system/scopes.yaml
+    owners: [scope:system]
+    evidence_refs: [ev:scopes-api-registration]
+  - id: scope:src/stories/stories/services
+    name: Stories services (blocknote content conversion)
+    kind: path
+    description: Story service layer, focused on the BlockNote content-conversion bridge (blocknote.py) and its Node.js subprocess.
+    docs_path: docs/agent/api/scopes/by-path/src/stories/stories/services/testing-strategy.yaml
+    owners: [scope:stories]
+    evidence_refs: [ev:scopes-src-tree]
+routing_rules:
+  - id: rule:repo-root
+    when: "focus is repo-wide or empty"
+    route_to: scope:repo
+    evidence_refs: [ev:scopes-src-tree]
+  - id: rule:domain-by-app
+    when: "focus path starts with src/<app>/"
+    route_to_domain: "scope:<app>"
+    evidence_refs: [ev:scopes-api-registration]
+  - id: rule:api-registration-table
+    when: "focus concerns API surface"
+    route_to: scope:repo
+    note: API routers resolve to domain scopes listed in src/configurations/api.py.
+    evidence_refs: [ev:scopes-api-registration]
+  - id: rule:path-focus-blocknote
+    when: "focus is src/stories/stories/services/blocknote.py or adjacent services"
+    route_to: scope:src/stories/stories/services
+    evidence_refs: [ev:scopes-src-tree]

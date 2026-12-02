@@ -1,0 +1,269 @@
+schema_version: "1.0"
+artifact: repo_inventory
+artifact_id: repo:repo-inventory
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/repo-inventory.yaml
+status: current
+evidence_mode: observed
+last_validated: null
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:inv-src-tree
+    kind: file-tree
+    path: src/
+    symbol: null
+    command: null
+    observation: Django apps under src/ form the backend domain modules.
+    confidence: high
+  - id: ev:inv-settings
+    kind: symbol
+    path: src/configurations/settings.py
+    symbol: INSTALLED_APPS
+    command: null
+    observation: Installed apps list enumerates tenzu apps and third-party dependencies.
+    confidence: high
+  - id: ev:inv-api
+    kind: symbol
+    path: src/configurations/api.py
+    symbol: NinjaAPI
+    command: null
+    observation: Django Ninja API with ORJSON parser/renderer and AsyncJWTAuth.
+    confidence: high
+  - id: ev:inv-taskfile
+    kind: command
+    path: buildrun/docker/docker-compose/dev-env/Taskfile.yml
+    symbol: tasks
+    command: null
+    observation: go-task based dev workflow wraps docker compose and manage.py / pytest.
+    confidence: high
+  - id: ev:inv-ci
+    kind: command
+    path: .gitlab-ci.yml
+    symbol: null
+    command: null
+    observation: GitLab CI builds images, runs pytest, checks migrations.
+    confidence: high
+unknowns:
+  - No pyproject.toml at repo root; dependency management is via pip-tools requirement files under buildrun/docker/tenzu/requirements.
+  - No dedicated lint/format config beyond .pre-commit-config.yaml and .mypy.ini/ruff (referenced but not verified).
+notes: >
+  Tenzu is a Django 6.1 / Django Ninja backend serving a REST-ish JSON API plus
+  async WebSocket/pubsub events. The repository mirrors to GitHub (BIRU-Scop/tenzu-back)
+  and derives from Taiga.
+project:
+  name: Tenzu
+  url: https://github.com/BIRU-Scop/tenzu-back
+  description: Open-source project management backend (workspaces, kanban boards, stories, workflows).
+  language: Python
+  framework: Django 6.1.2 + Django Ninja 1.7.1
+  license: AGPLv3
+  is_based_on: https://github.com/taigaio/taiga-back
+directories:
+  - path: src/
+    purpose: Django project source root (manage.py, apps, tests).
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/configurations/
+    purpose: Django settings, URLs, API assembly, and pydantic-settings conf modules.
+    evidence_refs: [ev:inv-settings]
+  - path: src/projects/
+    purpose: Project spaces, memberships, invitations.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/stories/
+    purpose: Stories/tickets with assignments, attachments, comments, tags.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/workflows/
+    purpose: Workflow/status definitions backing kanban boards.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/workspaces/
+    purpose: Workspace organization, memberships, invitations.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/auth/
+    purpose: Social/headless auth providers and services.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/users/
+    purpose: User accounts, serializers, services, events, management commands.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/notifications/
+    purpose: Notification events and delivery.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/events/
+    purpose: Real-time events / pubsub (channels + redis).
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/tasksqueue/
+    purpose: Background jobs via procrastinate.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/import_export/
+    purpose: Data import/export flows.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/emails/
+    purpose: Email backends, templates, management commands.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/attachments/
+    purpose: File attachments domain.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/comments/
+    purpose: Story comments domain.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/feeds/
+    purpose: Activity feeds / feed items.
+    evidence_refs: [ev:inv-src-tree]
+  - path: src/tests/
+    purpose: Django/pytest test suite (unit, integration, workflow, per-domain).
+    evidence_refs: [ev:inv-taskfile]
+  - path: buildrun/
+    purpose: Dockerfiles, dev-env docker-compose, Taskfile, requirements.
+    evidence_refs: [ev:inv-taskfile]
+  - path: docs/agent/api/
+    purpose: Resolved structured docs root (canonical YAML artifacts).
+    evidence_refs: []
+entry_points:
+  - path: src/manage.py
+    kind: cli
+    description: Django management entry point; sets DJANGO_SETTINGS_MODULE=configurations.settings.
+    evidence_refs: [ev:inv-taskfile]
+  - path: src/configurations/api.py
+    kind: api
+    description: Django Ninja API assembly; registers all domain routers under /api/v1/.
+    evidence_refs: [ev:inv-api]
+  - path: src/configurations/asgi.py
+    kind: server
+    description: ASGI application (daphne/granian/uvicorn); referenced via ASGI_APPLICATION.
+    evidence_refs: [ev:inv-settings]
+  - path: src/configurations/wsgi.py
+    kind: server
+    description: WSGI application (gunicorn/a2wsgi); referenced via WSGI_APPLICATION.
+    evidence_refs: [ev:inv-settings]
+  - path: src/configurations/urls.py
+    kind: routing
+    description: Root URLconf; mounts /api/{version}/, allauth, admin, martor.
+    evidence_refs: [ev:inv-api]
+commands:
+  - id: command:manage
+    command: ./manage.py
+    cwd: src/
+    purpose: Django management CLI wrapper.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:migrate
+    command: ./manage.py migrate
+    cwd: src/
+    purpose: Apply DB migrations.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:makemigrations
+    command: ./manage.py makemigrations
+    cwd: src/
+    purpose: Generate DB migrations.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:makemigrations-check
+    command: ./manage.py makemigrations --check
+    cwd: src/
+    purpose: Verify no missing migrations (CI drift check).
+    evidence_refs: [ev:inv-ci]
+  - id: command:collectstatic
+    command: ./manage.py collectstatic --noinput
+    cwd: src/
+    purpose: Collect static files.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:compilemessages
+    command: ./manage.py compilemessages
+    cwd: src/
+    purpose: Compile translation messages.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:shell-plus
+    command: ./manage.py shell_plus
+    cwd: src/
+    purpose: Interactive shell from django-extensions.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:loaddata
+    command: ./manage.py loaddata initial_user
+    cwd: src/
+    purpose: Load initial user fixture.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:load-sampledata
+    command: ./manage.py load_sampledata
+    cwd: src/
+    purpose: Load sample/demo data.
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:pytest
+    command: pytest
+    cwd: src/
+    purpose: Run test suite (see pytest.ini for default options).
+    evidence_refs: [ev:inv-taskfile]
+  - id: command:procrastinate-worker
+    command: python manage.py procrastinate worker
+    cwd: src/
+    purpose: Run background task worker.
+    evidence_refs: [ev:inv-settings]
+  - id: command:runserver
+    command: python ./manage.py runserver
+    cwd: src/
+    purpose: Dev server (dev-env docker).
+    evidence_refs: [ev:inv-taskfile]
+external_boundaries:
+  - name: PostgreSQL
+    type: database
+    description: Primary relational DB via django.db.backends.postgresql (postgres:17 in dev).
+    evidence_refs: [ev:inv-settings]
+  - name: Redis
+    type: cache/pubsub
+    description: channels_redis pubsub + procrastinate/redis support (redis:7.2 in dev).
+    evidence_refs: [ev:inv-settings]
+  - name: S3 / MinIO
+    type: storage
+    description: Object storage via django-storages[s3]; MinIO in dev compose.
+    evidence_refs: [ev:inv-settings]
+  - name: Sentry
+    type: observability
+    description: Error/event handler via sentry-sdk.
+    evidence_refs: [ev:inv-settings]
+  - name: Email backend
+    type: email
+    description: Pluggable email backends (EmailBackends enum).
+    evidence_refs: [ev:inv-settings]
+  - name: tenzu-front
+    type: application
+    description: Companion frontend (github.com/BIRU-Scop/tenzu-front).
+    evidence_refs: [ev:inv-settings]
+configs:
+  - path: src/configurations/settings.py
+    kind: django-settings
+    description: Django settings assembled from pydantic-settings conf modules.
+    evidence_refs: [ev:inv-settings]
+  - path: src/configurations/conf/__init__.py
+    kind: settings-schema
+    description: Pydantic Settings model; env prefix TENZU_; nested delimiter __.
+    evidence_refs: [ev:inv-settings]
+  - path: src/pytest.ini
+    kind: test-config
+    description: pytest config; ignores integration/unit by default, uses tests.settings_test.
+    evidence_refs: [ev:inv-taskfile]
+  - path: .pre-commit-config.yaml
+    kind: lint-config
+    description: Pre-commit hooks (ruff, pre-commit).
+    evidence_refs: []
+  - path: .mypy.ini
+    kind: type-check-config
+    description: mypy configuration.
+    evidence_refs: []
+  - path: buildrun/docker/tenzu/requirements/*.in
+    kind: dependencies
+    description: pip-tools input files (commons/prod/devel).
+    evidence_refs: [ev:inv-taskfile]
+  - path: buildrun/docker/docker-compose/dev-env/docker-compose.yml
+    kind: docker-compose
+    description: Dev environment services (db, redis, minio, worker, caddy, ldap).
+    evidence_refs: [ev:inv-taskfile]
+  - path: .gitlab-ci.yml
+    kind: ci
+    description: "GitLab CI: build, test (pytest+cov), migration check, release/mirror."
+    evidence_refs: [ev:inv-ci]

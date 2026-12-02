@@ -1,0 +1,171 @@
+schema_version: "1.0"
+artifact: contracts
+artifact_id: scope:src/stories/stories/services/contracts
+scope:
+  id: scope:src/stories/stories/services
+  kind: path
+  source: src/stories/stories/services/blocknote.py
+  docs_path: docs/agent/api/scopes/by-path/src/stories/stories/services/contracts.yaml
+status: current
+evidence_mode: mixed
+last_validated: "2026-12-02"
+owners:
+  primary: scope:stories
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+    - repo:architecture
+    - repo:data-model
+    - repo:invariants
+    - repo:validation-baseline
+    - scope:src/stories/stories/services/testing-strategy
+  scopes:
+    - scope:stories
+    - scope:src/stories/stories/services
+  contracts: []
+evidence:
+  - id: ev:ct-blocknote-source
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: BlockNoteConverter.convert
+    command: null
+    observation: "convert() returns tuple[str, bytes, str | None]; JSONL stdin format orjson.dumps({id,content})+newline; stdout format object_id:hex_yjs[:hex_block]."
+    confidence: high
+  - id: ev:ct-blocknote-errors
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: BlockNoteScriptError
+    command: null
+    observation: "ERROR/EMPTY sentinel -> BlockNoteScriptError; empty stdout -> BlockNoteEmptyOutputError; BrokenPipeError/TimeoutError mapped to RuntimeError."
+    confidence: high
+  - id: ev:ct-blocknote-tests
+    kind: symbol
+    path: src/tests/stories/stories/test_service_blocknote.py
+    symbol: test_convert_blocks_data
+    command: null
+    observation: Contract tests now cover happy-path return shapes, JSONL protocol, empty content, ERROR/EMPTY sentinel, empty stdout, broken pipe, timeout, and process cleanup (14 items, blocknote-before.log).
+    confidence: high
+  - id: ev:ct-blocknote-empty-baseline
+    kind: command
+    path: ~/tenzu-back-evidence/blocknote-before.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    observation: "14 passed in 13.02s; test_convert_empty_content_raises_runtime_error passed, confirming content='' -> RuntimeError ('terminated unexpectedly', returncode -15) rather than empty bytes or BlockNoteEmptyOutputError."
+    confidence: high
+  - id: ev:ct-blocknote-script
+    kind: symbol
+    path: src/scripts/convert_blocknote.mjs
+    symbol: getArgs
+    command: null
+    observation: Node script emits object_id:hex_yjs[:hex_block]; sentinels ERROR/EMPTY written to stdout with detail on stderr.
+    confidence: high
+  - id: ev:ct-write-unguarded
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: convert
+    command: null
+    observation: "stdin.write() call and bytes.fromhex/str.split are NOT wrapped in try/except; a BrokenPipeError from write(), or ValueError on malformed hex/colon, leaks unmapped."
+    confidence: high
+unknowns:
+  - Empty-content behavior (content="") is now baselined via test_convert_empty_content_raises_runtime_error: RuntimeError after EMPTY-sentinel hang and process termination (returncode -15); see contract:blocknote-empty-content.
+  - write()-raised BrokenPipeError leak is now covered deterministically by a unit stub test (test_convert_broken_pipe_on_write_leaks_broken_pipe_error); provoking it against a real subprocess remains untested, recorded as an exception-consistency gap to resolve.
+  - There is no explicit version/schema marker on the JSONL protocol; the contract is implicit in the two runtime implementations.
+notes: >
+  These contracts lock the BlockNote Python/Node subprocess bridge behavior for the
+  behavior-preserving refactor described in REFACTOR-SCOPE.md. Return signature, JSONL
+  wire format, public exception types, and conversion semantics must remain unchanged;
+  the unguarded write()/parse exceptions are a known inconsistency to fix or explicitly
+  preserve. Empty-content behavior is now CONFIRMED (content='' -> RuntimeError after
+  EMPTY-sentinel hang and process termination) by the pre-refactor contract suite
+  (blocknote-before.log). risk_ref forward references resolve to the future repo:risk-register.
+contracts:
+  - id: contract:blocknote-return-signature
+    kind: function-signature
+    summary: "BlockNoteConverter.convert() returns tuple[str, bytes, str | None] = (object_id_str, binary_yjs_data, json_block_data)."
+    owner: component:services
+    consumers:
+      - component:domain-apps
+      - flow:collaboration-edit
+    compatibility: "byte- and type-identical across refactor"
+    failure_semantics: "Raises documented exceptions (see contract:blocknote-error-mapping); never returns partial tuples."
+    security_notes: "binary_yjs_data is opaque Yjs bytes fed to the pycrdt consumer; must not be altered semantically."
+    observability_notes: "Process exit and leftover pipe data are logged via logger (events.consumers hierarchy)."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:ct-blocknote-source]
+  - id: contract:blocknote-jsonl-protocol
+    kind: wire-protocol
+    summary: "stdin: one JSON line orjson.dumps({'id': str, 'content': str}) + newline. stdout: object_id:hex_yjs_data, plus :hex_block_json when source_format is set."
+    owner: component:services
+    consumers:
+      - component:collaboration-crdt
+      - entity:story
+    compatibility: "Line format and field order must remain byte-identical"
+    failure_semantics: "Node writes ERROR/EMPTY sentinel to stdout and detail to stderr on conversion failure."
+    security_notes: "Unbounded stdout limit=sys.maxsize is a DoS surface; refactor must not widen it."
+    observability_notes: "Sentinels ERROR/EMPTY are logged at error level."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:ct-blocknote-source, ev:ct-blocknote-script]
+  - id: contract:blocknote-error-mapping
+    kind: error-contract
+    summary: "Public exception types: BlockNoteScriptError (ERROR/EMPTY sentinel), BlockNoteEmptyOutputError (empty stdout), RuntimeError (broken pipe / timeout with process terminated)."
+    owner: component:services
+    consumers:
+      - component:domain-apps
+      - flow:collaboration-edit
+    compatibility: "Exception classes and trigger conditions must be identical"
+    failure_semantics: "close_process() always terminates/kills the subprocess; no zombie on any error path."
+    security_notes: "stderr data is surfaced in exception messages; must not strip required context."
+    observability_notes: "convert_blocknote script error logged before raising BlockNoteScriptError."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:ct-blocknote-errors]
+  - id: contract:blocknote-conversion-semantics
+    kind: behavior-contract
+    summary: "Three modes: source_format=None -> Yjs bytes only (json_block_data=None); 'html'/'md' -> Yjs bytes + parseable JSON block string."
+    owner: component:services
+    consumers:
+      - flow:collaboration-edit
+      - entity:story
+    compatibility: "Semantic output equivalence across modes preserved"
+    failure_semantics: null
+    security_notes: null
+    observability_notes: null
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:ct-blocknote-tests]
+  - id: contract:blocknote-empty-content
+    kind: behavior-contract
+    summary: "Empty content (content='', source_format=None): Node emits the EMPTY sentinel then hangs with no stderr; convert() hits the 5s stderr-read timeout, terminates the subprocess (returncode -15) and raises RuntimeError — CONFIRMED."
+    owner: component:services
+    consumers:
+      - entity:story
+    compatibility: "Must match pre-refactor baseline: RuntimeError containing 'terminated unexpectedly' with the process terminated (returncode -15)."
+    failure_semantics: "RuntimeError; no empty-bytes return and no BlockNoteEmptyOutputError for this input."
+    security_notes: null
+    observability_notes: "Subprocess termination observable via returncode -15 after the exception."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:ct-blocknote-empty-baseline, ev:ct-blocknote-tests]
+  - id: contract:blocknote-process-lifecycle
+    kind: resource-contract
+    summary: "Subprocess spawned with node --max-old-space-size=4096; TIMEOUT=5s; terminate() then kill() on timeout; close_process() returns ('', '') when already exited."
+    owner: component:services
+    consumers:
+      - component:task-queue
+    compatibility: "Default resource constants unchanged; cleanup guarantees identical"
+    failure_semantics: "No leaked/zombie Node process after context exit, including error paths."
+    security_notes: "max-old-space-size caps Node heap; must not be raised without review."
+    observability_notes: "leftover pipe data logged as warning on __aexit__."
+    refactor_rule: forbidden_change
+    evidence_refs: [ev:ct-blocknote-source]
+  - id: contract:blocknote-exception-consistency
+    kind: error-contract
+    summary: "Internal-vs-external exception consistency: BrokenPipeError/TimeoutError from stdin.write() and ValueError from hex/colon parsing currently leak unmapped (not wrapped as RuntimeError)."
+    owner: component:services
+    consumers:
+      - component:domain-apps
+    compatibility: "Refactor must either fix to a single mapped RuntimeError or explicitly document the leak"
+    failure_semantics: "Flagged gap: write() is outside the try/except guarding drain()/readline()."
+    security_notes: null
+    observability_notes: null
+    refactor_rule: must_resolve
+    evidence_refs: [ev:ct-write-unguarded]

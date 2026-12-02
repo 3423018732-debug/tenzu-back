@@ -1,0 +1,301 @@
+schema_version: "1.0"
+artifact: data_model
+artifact_id: repo:data-model
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/data-model.yaml
+status: current
+evidence_mode: observed
+last_validated: null
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+    - repo:architecture
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:dm-base-model
+    kind: symbol
+    path: src/base/db/models/__init__.py
+    symbol: BaseDBModel
+    command: null
+    observation: "BaseDBModel uses UUIDv7 primary key (uuid.uuid7) and exposes b64id; BaseDBManager uses FETCH_RAISE fetch_mode."
+    confidence: high
+  - id: ev:dm-users
+    kind: symbol
+    path: src/users/models.py
+    symbol: User
+    command: null
+    observation: User extends BaseDBModel+AbstractBaseUser; username/email unique (lowercased); terms/privacy acceptance datetimes; soft-verification via date_verification.
+    confidence: high
+  - id: ev:dm-workspaces
+    kind: symbol
+    path: src/workspaces/workspaces/models.py
+    symbol: Workspace
+    command: null
+    observation: Workspace has name/color, members M2M through WorkspaceMembership, roles and invitations.
+    confidence: high
+  - id: ev:dm-projects
+    kind: symbol
+    path: src/projects/projects/models.py
+    symbol: Project
+    command: null
+    observation: Project belongs to Workspace (CASCADE); M2M members through ProjectMembership; logo via obfuscated file path; creates reference sequence on save.
+    confidence: high
+  - id: ev:dm-stories
+    kind: symbol
+    path: src/stories/stories/models.py
+    symbol: Story
+    command: null
+    observation: Story uses ProjectReferenceMixin (per-project ref sequence), VersionedMixin (occ), OrderedMixin, title/description audit mixins, assignees M2M, tags M2M.
+    confidence: high
+  - id: ev:dm-workflows
+    kind: symbol
+    path: src/workflows/models.py
+    symbol: Workflow
+    command: null
+    observation: Workflow/WorkflowStatus are ordered with per-project unique slug/id constraints.
+    confidence: high
+  - id: ev:dm-memberships
+    kind: symbol
+    path: src/memberships/models.py
+    symbol: Role
+    command: null
+    observation: "Role is a metaclass-generated model with ArrayField permissions (Postgres), M2M users via membership through-table; per-reference unique slug/name constraints."
+    confidence: high
+  - id: ev:dm-attachments
+    kind: symbol
+    path: src/attachments/models.py
+    symbol: Attachment
+    command: null
+    observation: Attachment references StoragedObject (RESTRICT) and uses GenericForeignKey to content object.
+    confidence: high
+  - id: ev:dm-comments
+    kind: symbol
+    path: src/comments/models.py
+    symbol: Comment
+    command: null
+    observation: Comment uses GenericForeignKey plus created/modified/deleted audit mixins.
+    confidence: high
+  - id: ev:dm-storage
+    kind: symbol
+    path: src/commons/storage/models.py
+    symbol: StoragedObject
+    command: null
+    observation: StoragedObject has obfuscated file path, soft-delete (deleted_at); TusUpload tracks resumable upload offset.
+    confidence: high
+  - id: ev:dm-token-blacklist
+    kind: symbol
+    path: src/ninja_jwt/token_blacklist/models.py
+    symbol: OutstandingToken
+    command: null
+    observation: OutstandingToken stores raw token text + jti/expiry; BlacklistedToken 1:1 with OUT on DB_CASCADE.
+    confidence: high
+  - id: ev:dm-references
+    kind: symbol
+    path: src/projects/references/__init__.py
+    symbol: get_new_project_reference_id
+    command: null
+    observation: Per-project PostgreSQL sequences generate story refs (project_references_<uuid>); unique constraint on (project, ref).
+    confidence: high
+  - id: ev:dm-serializers
+    kind: symbol
+    path: src/base/serializers/__init__.py
+    symbol: BaseSchema
+    command: null
+    observation: BaseSchema uses to_camel alias generator, validate_by_name/alias, from_attributes; UUIDB64/CamelizeDict/FileField field types.
+    confidence: high
+  - id: ev:dm-uuid
+    kind: symbol
+    path: src/commons/utils/uuid.py
+    symbol: encode_uuid_to_b64str
+    command: null
+    observation: UUIDs serialized as urlsafe base64 (no padding) strings in API layer.
+    confidence: high
+  - id: ev:dm-feed
+    kind: symbol
+    path: src/feeds/models.py
+    symbol: FeedItem
+    command: null
+    observation: FeedItem uses DateTimeRangeField active_period with ExclusionConstraint, type/status enumerations, read_by M2M.
+    confidence: high
+  - id: ev:dm-importation
+    kind: symbol
+    path: src/import_export/models.py
+    symbol: ProjectImportation
+    command: null
+    observation: Importation model with origin_type (Tenzu/Taiga/Trello), status lifecycle, JSON pending_invites/extra_data, obfuscated source file.
+    confidence: high
+unknowns:
+  - No formal data classification labels (e.g., PII vs. internal) exist in code; classification inferred from field semantics.
+  - No explicit retention policy beyond deleted-object retention (90 days) and expired user/token cleanup crons; general record retention is undocumented.
+  - GDPR/CCPA compliance measures are not explicitly documented; only ToS/privacy-policy acceptance timestamps and soft-delete patterns are visible.
+  - Full lifecycle state machines for stories/importations exist only partially (ImportationStatus); Story status derives from WorkflowStatus with no code-level enumeration.
+notes: >
+  All persisted rows share a UUIDv7 primary key exposed as bytes-based base64 in the API.
+  Multi-tenant isolation is achieved via workspace -> project foreign keys and per-project
+  reference sequences. Sensitive content (tokens) is stored raw in OutstandingToken but
+  blacklisted/rotated; user PII (email, full_name) is lowercased and indexed. Files use
+  obfuscated sha256-based paths to avoid predictable URLs.
+entities:
+  - id: entity:user
+    name: User
+    source: src/users/models.py
+    data_classification: PII
+    retention_class: "Account-scoped; soft-deactivation via is_active/date_verification"
+    description: "Authenticated user; unique lowercased username/email, accepted ToS/privacy timestamps, language, roles."
+    evidence_refs: [ev:dm-users]
+  - id: entity:workspace
+    name: Workspace
+    source: src/workspaces/workspaces/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Top-level tenant/org container with color, members, roles, invitations."
+    evidence_refs: [ev:dm-workspaces]
+  - id: entity:project
+    name: Project
+    source: src/projects/projects/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Project space under a workspace; logo file; members/roles; owns per-project reference sequence for stories."
+    evidence_refs: [ev:dm-projects, ev:dm-references]
+  - id: entity:project-template
+    name: ProjectTemplate
+    source: src/projects/projects/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Reusable template with roles/workflows/statuses as JSON; unique slug."
+    evidence_refs: [ev:dm-projects]
+  - id: entity:story
+    name: Story
+    source: src/stories/stories/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Ticket; per-project ref, versioned (occ), ordered, title/description (incl. binary CRDT), workflow/status FK, assignees, tags, attachments, comments."
+    evidence_refs: [ev:dm-stories]
+  - id: entity:workflow
+    name: Workflow
+    source: src/workflows/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Kanban workflow per project; ordered; per-project unique slug."
+    evidence_refs: [ev:dm-workflows]
+  - id: entity:workflow-status
+    name: WorkflowStatus
+    source: src/workflows/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Status within a workflow; ordered; per-workflow unique id."
+    evidence_refs: [ev:dm-workflows]
+  - id: entity:role
+    name: Role
+    source: src/memberships/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Metaclass-generated role (workspace/project) with Postgres ArrayField permissions and M2M users via membership through-table."
+    evidence_refs: [ev:dm-memberships]
+  - id: entity:membership
+    name: Membership
+    source: src/projects/memberships/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Through-table linking user and role for a project/workspace."
+    evidence_refs: [ev:dm-memberships]
+  - id: entity:attachment
+    name: Attachment
+    source: src/attachments/models.py
+    data_classification: user-content
+    retention_class: "Retained with storaged object (90-day deleted-object retention)"
+    description: "File attachment referencing a StoragedObject; GenericForeignKey to content object."
+    evidence_refs: [ev:dm-attachments, ev:dm-storage]
+  - id: entity:storaged-object
+    name: StoragedObject
+    source: src/commons/storage/models.py
+    data_classification: user-content
+    retention_class: "Soft-delete; deleted objects retained up to 90 days (DAYS_TO_STORE_DELETED_STORAGED_OBJECTS)"
+    description: "Obfuscated file storage record; supports overwritable upload path and resumable TUS upload."
+    evidence_refs: [ev:dm-storage]
+  - id: entity:comment
+    name: Comment
+    source: src/comments/models.py
+    data_classification: user-content
+    retention_class: "Soft-delete (deleted_by/deleted_at)"
+    description: "Comment on a story/object via GenericForeignKey; full audit mixins."
+    evidence_refs: [ev:dm-comments]
+  - id: entity:notification
+    name: Notification
+    source: src/notifications/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Per-owner notification with JSON content and read_at."
+    evidence_refs: [ev:dm-notifications]
+  - id: entity:feed-item
+    name: FeedItem
+    source: src/feeds/models.py
+    data_classification: internal
+    retention_class: null
+    description: "Feed/announcement item with active DateTimeTZRange period and read_by M2M."
+    evidence_refs: [ev:dm-feed]
+  - id: entity:outstanding-token
+    name: OutstandingToken
+    source: src/ninja_jwt/token_blacklist/models.py
+    data_classification: secret
+    retention_class: "Expired/blacklisted tokens cleaned via CLEAN_EXPIRED_TOKENS_CRON (0 0 * * *)"
+    description: "Raw JWT token text + jti + expiry for blacklist/rotation."
+    evidence_refs: [ev:dm-token-blacklist]
+  - id: entity:project-importation
+    name: ProjectImportation
+    source: src/import_export/models.py
+    data_classification: user-content
+    retention_class: null
+    description: "Import job (Tenzu/Taiga/Trello) with status lifecycle, pending invites, extra_data, obfuscated source file."
+    evidence_refs: [ev:dm-importation]
+lifecycles:
+  - entity_id: entity:user
+    description: "inactive (is_active=False, email unverified) -> active (verified, date_verification set); hard deletion via CLEAN_EXPIRED_USERS_CRON."
+    evidence_refs: [ev:dm-users]
+  - entity_id: entity:project-importation
+    description: "PENDING -> ONGOING -> ACTION_NEEDED | SUCCESS | FAILURE (ImportationStatus enum)."
+    evidence_refs: [ev:dm-importation]
+  - entity_id: entity:storaged-object
+    description: "created -> soft-deleted (deleted_at) -> purged after retention window."
+    evidence_refs: [ev:dm-storage]
+  - entity_id: entity:comment
+    description: "created -> modified -> soft-deleted (deleted_by/deleted_at)."
+    evidence_refs: [ev:dm-comments]
+  - entity_id: entity:outstanding-token
+    description: "outstanding -> blacklisted (BlacklistedToken 1:1) -> expired & flushed."
+    evidence_refs: [ev:dm-token-blacklist]
+  - entity_id: entity:feed-item
+    description: "SCHEDULED -> ACTIVE -> EXPIRED driven by active_period DateTimeTZRange."
+    evidence_refs: [ev:dm-feed]
+serialized_formats:
+  - name: "API JSON (camelCase)"
+    transforms: "pydantic to_camel alias; nested {data: ...} wrapper for BaseDataSchema."
+    evidence_refs: [ev:dm-serializers]
+  - name: "UUID as base64"
+    transforms: "UUIDv7 bytes -> urlsafe base64 without padding (b64id) in API payloads."
+    evidence_refs: [ev:dm-uuid, ev:dm-base-model]
+  - name: "ORJSON wire format"
+    transforms: "NinjaAPI ORJSONParser/ORJSONRenderer for high-throughput JSON."
+    evidence_refs: [ev:dm-serializers]
+  - name: "Event payload"
+    transforms: "EventContent model_dump(by_alias=True, mode=json) over channels layer."
+    evidence_refs: [ev:dm-serializers]
+retention_notes:
+  - "Deleted storaged objects retained up to 90 days; cleanup cron at 4 AM daily (DAYS_TO_STORE_DELETED_STORAGED_OBJECTS, CLEAN_DELETED_STORAGE_OBJECTS_CRON)."
+  - "Expired users and tokens cleaned daily at midnight (CLEAN_EXPIRED_USERS_CRON, CLEAN_EXPIRED_TOKENS_CRON)."
+  - "Expired TUS uploads cleaned daily at 3 AM (CLEAN_EXPIRED_TUS_UPLOAD_CRON)."
+  - "General entity retention (projects, stories, workflows, notifications) has no documented purge policy."
+compliance_notes:
+  - "User ToS and privacy-policy acceptance timestamps are captured (accepted_terms_of_service, accepted_privacy_policy); provider signup supports required-terms gating (REQUIRED_TERMS)."
+  - "Soft-delete (deleted_by/deleted_at) used on comments and storaged objects supports audit and recovery rather than immediate erasure."
+  - "File URLs are obfuscated via sha256-based path hashing to prevent enumeration of predictable object locations."
+  - "No explicit GDPR/CCPA data-subject-access or erasure workflow is documented in the codebase."
