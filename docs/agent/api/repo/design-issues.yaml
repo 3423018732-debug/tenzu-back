@@ -1,0 +1,210 @@
+schema_version: "1.0"
+artifact: design_issues
+artifact_id: repo:design-issues
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/design-issues.yaml
+status: current
+evidence_mode: observed
+last_validated: null
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+    - repo:architecture
+    - repo:data-model
+    - repo:invariants
+    - repo:dependency-rules
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:di-base-upward
+    kind: symbol
+    path: src/base/sampledata/factories.py
+    symbol: null
+    command: null
+    observation: Shared base/ layer depends upward on domain apps (projects/stories/workflows/workspaces/users/comments).
+    confidence: high
+  - id: ev:di-commons-upward
+    kind: symbol
+    path: src/commons/storage/permissions.py
+    symbol: null
+    command: null
+    observation: Shared commons/storage layer depends upward on domain permissions/models.
+    confidence: high
+  - id: ev:di-memberships-cycle
+    kind: symbol
+    path: src/memberships/permissions.py
+    symbol: null
+    command: null
+    observation: memberships references projects/workspaces while projects/workspaces reference memberships — bidirectional coupling.
+    confidence: high
+  - id: ev:di-todo-concurrency
+    kind: symbol
+    path: src/projects/memberships/services.py
+    symbol: delete_project_role
+    command: null
+    observation: "TODO: handle concurrency issue where target_role_id was provided but a membership/invitation was created in the meantime (RestrictedError path)."
+    confidence: high
+  - id: ev:di-todo-monkeypatch
+    kind: symbol
+    path: src/commons/utils/images.py
+    symbol: get_thumbnail
+    command: null
+    observation: "TODO monkeypatch needed because of easy-thumbnails issue #669 (file.open patched); remove once upstream fixed."
+    confidence: high
+  - id: ev:di-contrib-policy
+    kind: doc
+    path: CONTRIBUTING.md
+    symbol: null
+    command: null
+    observation: "Project explicitly not accepting external contributions yet; single-owner (BIRU Scop ARL) codebase in early stage."
+    confidence: high
+  - id: ev:di-no-lint
+    kind: command
+    path: src/
+    symbol: null
+    command: null
+    observation: No import-linter/layer-linter or architecture-boundary enforcement tool present; only mypy/ruff/pre-commit.
+    confidence: high
+  - id: ev:di-slo-missing
+    kind: doc
+    path: null
+    symbol: null
+    command: null
+    observation: No documented availability/reliability SLO targets, metrics backend, or tracing backend in config/docs.
+    confidence: medium
+  - id: ev:di-metrics-missing
+    kind: symbol
+    path: src/configurations/conf/logs.py
+    symbol: LogsSettings
+    command: null
+    observation: Observability covers logs (JSON/rich) and Sentry errors only; no metrics (Prometheus) or distributed tracing is configured.
+    confidence: high
+  - id: ev:di-compliance-missing
+    kind: doc
+    path: null
+    symbol: null
+    command: null
+    observation: No explicit GDPR/CCPA data-subject-access/erasure workflow documented; only ToS/privacy acceptance timestamps and soft-delete.
+    confidence: medium
+  - id: ev:di-token-raw
+    kind: symbol
+    path: src/ninja_jwt/token_blacklist/models.py
+    symbol: OutstandingToken
+    command: null
+    observation: OutstandingToken stores the raw JWT token text in the database (needed for blacklist), a sensitive-data-at-rest surface.
+    confidence: high
+  - id: ev:di-blocknote-close-process
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: close_process
+    command: null
+    observation: "In the asyncio.TimeoutError branch close_process() returns self._process.communicate() without awaiting it; callers unpack the returned coroutine and raise TypeError instead of the documented RuntimeError kill path (verified via fake-process runtime probe)."
+    confidence: high
+unknowns:
+  - Whether the base/commons upward dependencies are tolerated exceptions or genuine layering violations is not documented; recorded as structural ambiguity.
+  - The intended ownership boundaries for cross-cutting modules (events, permissions, memberships) are not declared anywhere in the repo.
+  - Performance/scale targets and their nonfunctional acceptance criteria are absent, preventing verification of quality attributes.
+notes: >
+  These issues capture structural drift (shared layers reaching upward), a bidirectional
+  coupling around the role/membership abstraction, deferred concurrency handling, an upstream
+  monkeypatch, and missing evidence for quality/operability/security/compliance expectations.
+  They are intended to feed risk-register (Pass 5) and testing-strategy (Pass 10).
+issues:
+  - id: issue:shared-layer-upward-deps
+    kind: layering_violation
+    title: base/ and commons/ depend upward into domain apps
+    description: base/sampledata and commons/storage import domain models/services/permissions, breaking the intended domain-agnostic shared layers.
+    severity: medium
+    status: open
+    affected_refs: [rule:shared-agnostic, violation:base-sampledata-upward, violation:commons-storage-upward]
+    evidence_refs: [ev:di-base-upward, ev:di-commons-upward]
+    recommended_action: Decide whether these are acceptable exceptions (document explicitly) or refactor to inject domain knowledge (e.g., move sampledata to its own top-level app, introduce a storage permission registry).
+  - id: issue:memberships-bidirectional-coupling
+    kind: ownership_gap
+    title: Role/membership abstraction is bidirectionally coupled to projects/workspaces
+    description: The generic memberships app generates Project/Workspace roles via a metaclass but also imports those domain models, while projects/workspaces import memberships.models — a cycle that obscures ownership.
+    severity: medium
+    status: open
+    affected_refs: [rule:cross-cutting-hub, hotspot:memberships-abstraction]
+    evidence_refs: [ev:di-memberships-cycle]
+    recommended_action: Own the generic Role/Membership/Invitation models in memberships and inject references via a pluggable registry instead of bidirectional imports; add an ownership decision record.
+  - id: issue:role-deletion-concurrency
+    kind: correctness_gap
+    title: Role deletion race with membership/invitation creation
+    description: delete_project_role has a TODO for the case where a replacement role was provided but a membership/invitation was created concurrently, surfacing RestrictedError.
+    severity: medium
+    status: open
+    affected_refs: [invariant:permission-dependency]
+    evidence_refs: [ev:di-todo-concurrency]
+    recommended_action: Retry/re-check the affected memberships/invitations within the transaction, or serialize role deletion against membership creation; add a dedicated concurrency test.
+  - id: issue:easy-thumbnails-monkeypatch
+    kind: technical_debt
+    title: Upstream easy-thumbnails monkeypatch in image thumbnail path
+    description: get_thumbnail patches file.open as a workaround for upstream issue #669; fragile and should be removed once upstream fixes it.
+    severity: low
+    status: open
+    affected_refs: [component:commons]
+    evidence_refs: [ev:di-todo-monkeypatch]
+    recommended_action: Track upstream issue; add a regression test that fails loudly if the monkeypatch breaks; remove when fixed.
+  - id: issue:no-boundary-enforcement
+    kind: operability_gap
+    title: No automated dependency/layering enforcement
+    description: Dependency rules are only inferred; no import-linter/layer-linter or CI gate prevents new violations of the api->services->repositories->models or shared-agnostic rules.
+    severity: medium
+    status: open
+    affected_refs: [rule:intra-app-layering, rule:shared-agnostic]
+    evidence_refs: [ev:di-no-lint]
+    recommended_action: Introduce import-linter (or equivalent) contracts for the stated layers and wire them into pre-commit/CI.
+  - id: issue:missing-slo-metrics-tracing
+    kind: operability_gap
+    title: No SLO targets, metrics, or distributed tracing
+    description: Observability is limited to JSON logs and Sentry errors; no metrics backend, tracing, or explicit availability/reliability targets are present.
+    severity: medium
+    status: open
+    affected_refs: [component:api-layer, component:events-plane]
+    evidence_refs: [ev:di-slo-missing, ev:di-metrics-missing]
+    recommended_action: Define SLOs; add Prometheus-style metrics and (optionally) tracing; document targets in architecture/risk artifacts.
+  - id: issue:gdrp-erasure-absent
+    kind: compliance_gap
+    title: No documented data-subject access/erasure workflow
+    description: GDPR/CCPA subject-access and hard-erasure capabilities are not documented; only soft-delete and acceptance timestamps are implemented.
+    severity: medium
+    status: open
+    affected_refs: [entity:user, entity:comment, entity:storaged-object]
+    evidence_refs: [ev:di-compliance-missing]
+    recommended_action: Define and implement subject-access/erasure flows, including hard-delete of PII and recovery of soft-deleted content.
+  - id: issue:raw-token-at-rest
+    kind: security_gap
+    title: Raw JWT tokens stored in OutstandingToken
+    description: The token blacklist stores raw JWT text at rest, expanding the sensitive-data surface if the token store is compromised.
+    severity: medium
+    status: open
+    affected_refs: [entity:outstanding-token, invariant:token-rotation-blacklist]
+    evidence_refs: [ev:di-token-raw]
+    recommended_action: Consider storing only a token hash (jti) instead of the full token where the JWT library supports it; encrypt the token column at rest.
+  - id: issue:single-owner-contribution-gate
+    kind: ownership_gap
+    title: Single-owner maturity gate limits external contributions
+    description: CONTRIBUTING.md states the project is not accepting external contributions yet; ownership is concentrated in BIRU Scop ARL with no CODEOWNERS mapping.
+    severity: low
+    status: open
+    affected_refs: [scope:repo]
+    evidence_refs: [ev:di-contrib-policy]
+    recommended_action: Add CODEOWNERS and, when ready, open contribution channels; keep roadmap-linked gates explicit.
+  - id: issue:blocknote-close-process-unawaited-communicate
+    kind: correctness_gap
+    title: BlockNote close_process() kill path returns an un-awaited communicate() coroutine
+    description: When terminate()+communicate() times out, close_process() kills the subprocess but returns the bare communicate() coroutine instead of awaiting it, so callers receive a coroutine and raise TypeError on unpacking instead of the documented RuntimeError cleanup path.
+    severity: medium
+    status: open
+    affected_refs: [contract:blocknote-process-lifecycle, contract:blocknote-error-mapping, invariant:blocknote-exception-types]
+    evidence_refs: [ev:di-blocknote-close-process]
+    recommended_action: Await the final communicate() in the timeout branch (`return await self._process.communicate()`); cover with test_close_process_timeout_kills_process and the full BlockNote contract suite (command:pytest-blocknote).

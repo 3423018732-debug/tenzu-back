@@ -1,0 +1,262 @@
+schema_version: "1.0"
+artifact: architecture
+artifact_id: repo:architecture
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/architecture.yaml
+status: current
+evidence_mode: observed
+last_validated: null
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:arch-settings
+    kind: symbol
+    path: src/configurations/settings.py
+    symbol: INSTALLED_APPS
+    command: null
+    observation: Installed apps map to Django domain modules plus infra (channels, ninja, procrastinate, corsheaders, allauth, ninja_jwt).
+    confidence: high
+  - id: ev:arch-asgi
+    kind: symbol
+    path: src/configurations/asgi.py
+    symbol: ProtocolTypeRouter
+    command: null
+    observation: "ASGI routes http to Django and websocket to AllowedHostsOriginValidator(URLRouter(websocket_urlpatterns))."
+    confidence: high
+  - id: ev:arch-wsgi
+    kind: symbol
+    path: src/configurations/wsgi.py
+    symbol: application
+    command: null
+    observation: WSGI application exposes get_wsgi_application for sync serving.
+    confidence: high
+  - id: ev:arch-api
+    kind: symbol
+    path: src/configurations/api.py
+    symbol: api = NinjaAPI
+    command: null
+    observation: "Single NinjaAPI instance registers all domain routers under /api/v1/ with ORJSON parser/renderer and AsyncJWTAuth."
+    confidence: high
+  - id: ev:arch-occ
+    kind: symbol
+    path: src/base/occ/__init__.py
+    symbol: null
+    command: null
+    observation: Offline Concurrency Control via Optimistic Offline Locking (VersionedMixin with version field).
+    confidence: high
+  - id: ev:arch-events-manager
+    kind: symbol
+    path: src/events/event_manager.py
+    symbol: EventsManager
+    command: null
+    observation: Pub/sub event publish over channels layer to system/user/project/workspace channels; errors captured to Sentry.
+    confidence: high
+  - id: ev:arch-consumers
+    kind: symbol
+    path: src/events/consumers.py
+    symbol: EventConsumer
+    command: null
+    observation: AsyncJsonWebsocketConsumer for events plus YjsConsumer-based CollaborationConsumer (pycrdt CRDT).
+    confidence: high
+  - id: ev:arch-routing
+    kind: symbol
+    path: src/events/routing.py
+    symbol: websocket_urlpatterns
+    command: null
+    observation: "WebSocket endpoints: /events/ and /collaboration/<project_id>/<story_ref>."
+    confidence: high
+  - id: ev:arch-tasksqueue
+    kind: symbol
+    path: src/tasksqueue/middleware.py
+    symbol: collect_garbage_after_job
+    command: null
+    observation: Background jobs via procrastinate worker with post-job GC/memory-trim middleware.
+    confidence: high
+  - id: ev:arch-logs
+    kind: symbol
+    path: src/configurations/conf/logs.py
+    symbol: LogsSettings
+    command: null
+    observation: Structured logging config with per-logger levels, stream/rich handlers, JSON logger dependency.
+    confidence: high
+  - id: ev:arch-base-models
+    kind: symbol
+    path: src/base/db/models/mixins.py
+    symbol: CreatedMetaInfoMixin
+    command: null
+    observation: Shared model mixins (created/modified/deleted by/at, title update) and BaseDBModel under base.db.
+    confidence: high
+  - id: ev:arch-permissions
+    kind: symbol
+    path: src/permissions/__init__.py
+    symbol: check_permissions
+    command: null
+    observation: Centralized permission checks (check_permissions) consumed by API and consumers.
+    confidence: medium
+unknowns:
+  - No explicit availability/reliability SLO targets documented; inferred from Sentry + optimistic concurrency + async serving.
+  - No metrics server (Prometheus etc.) or distributed tracing backend observed; only Sentry errors and JSON logs.
+  - Backup/failover/disaster-recovery strategy is not documented in the repo (only deleted-object retention and cron cleanup settings exist).
+  - Component count and cross-app dependency graph are not fully mapped (Pass 4 dependency-rules scope).
+notes: >
+  Tenzu is a layered Django monolith with explicit api -> services -> repositories ->
+  models layering per domain, plus an async events/pubsub channel and a collaboration
+  CRDT channel over WebSocket. Infrastructure crosses PostgreSQL, Redis, S3-compatible
+  storage, and a procrastinate worker. Optimistic offline locking protects concurrent writes.
+architecture:
+  style: "Layered Django monolith with domain modules plus async WebSocket event/collaboration plane and background task queue"
+  style_rationale: >
+    Each domain app (projects, stories, workflows, workspaces, users, ...) follows the same
+    api (Django Ninja router) -> services -> repositories -> models ordering; shared behavior
+    is centralized in base/ (repositories, services exceptions, db models mixins, occ) and
+    commons/ (parsers, renderers, storage, utils, validators). A single NinjaAPI instance
+    composes all routers, and an ASGI ProtocolTypeRouter layers a WebSocket plane (events +
+    pycrdt collaboration) on top of the sync/http core. This mirrors the companion frontend's
+    real-time editing requirement.
+  alternatives_considered:
+    - name: Separate async microservices for events and collaboration
+      rationale: Rejected in favor of a single deployable that shares models/auth; evidence is the in-process channels ProtocolTypeRouter and in-app events/ module.
+      confidence: medium
+    - name: Django REST Framework instead of Django Ninja
+      rationale: Django Ninja chosen for pydantic-typed schemas and async support; evidenced by ninja + pydantic dependencies and NinjaAPI in api.py.
+      confidence: high
+    - name: Dedicated message broker (Celery) for background jobs
+      rationale: procrastinate was chosen instead; evidenced by procrastinate.contrib.django and worker command in compose.
+      confidence: high
+  boundaries:
+    - name: Trust boundary (HTTP/API)
+      description: All API calls require JWT auth (AsyncJWTAuth); anonymous only for healthcheck and auth/social login endpoints.
+      kind: trust
+      evidence_refs: [ev:arch-api]
+    - name: Trust boundary (WebSocket)
+      description: WebSocket connections validated by AllowedHostsOriginValidator; consumers enforce permissions via check_permissions.
+      kind: trust
+      evidence_refs: [ev:arch-asgi, ev:arch-consumers]
+    - name: Storage boundary
+      description: Static/media served via servestatic/S3 storage; uploads (TUS) and deleted-object cleanup go through commons.storage.
+      kind: side-effect
+      evidence_refs: [ev:arch-tasksqueue]
+    - name: Event/pubsub boundary
+      description: In-process mutation -> EventsManager.publish -> channels layer (Redis) -> subscribed users/projects/workspaces.
+      kind: side-effect
+      evidence_refs: [ev:arch-events-manager]
+    - name: Background task boundary
+      description: Long-running work (email, import/export, storage cleanup) deferred to procrastinate worker.
+      kind: side-effect
+      evidence_refs: [ev:arch-tasksqueue]
+  reliability_expectations:
+    availability_target: null
+    degradation_strategy: "EventsManager catches Redis AuthenticationError/ConnectionError and reports to Sentry rather than crashing the request; optimistic locking rolls back conflicting writes."
+    recovery_strategy: "Background worker applies post-job GC/memory trim (malloc_trim) to bound memory; expired tokens/users/tus uploads cleaned via cron-style jobs."
+    backup_or_failover: null
+  observability_expectations:
+    logs: "JSON logging (python-json-logger) with per-logger levels (daphne, channels, event/collaboration consumers) and stream/rich handlers."
+    metrics: null
+    traces: null
+    alerts: "Errors and pubsub failures captured via sentry_sdk capture_exception."
+  security_assumptions:
+    - "JWT authentication with refresh rotation and blacklist (NINJA_JWT ROTATE_REFRESH_TOKENS, BLACKLIST_AFTER_ROTATION)."
+    - "Passwords hashed with Argon2 as primary hasher."
+    - "TLS assumed; SECURE_PROXY_SSL_HEADER set to X-Forwarded-Proto; secure session/CSRF cookies."
+    - "CORS restricted to configured BACKEND/FRONTEND/EXTRA_CORS origins."
+    - "Granular permission checks centralized in permissions.check_permissions applied at API and WebSocket layers."
+  deployment_shape:
+    server: "ASGI (daphne/granian/uvicorn) for WebSocket + WSGI (gunicorn/a2wsgi) for sync; reverse proxy caddy."
+    processes: "Web (ASGI/WSGI), procrastinate worker, PostgreSQL, Redis, S3-compatible/MinIO object storage."
+    packaging: "Docker images (Dockerfile targets dev-image and production-image) built in GitLab CI; demo/staging deploy via ArgoCD values."
+    evidence_refs: [ev:arch-asgi, ev:arch-wsgi, ev:arch-tasksqueue]
+  operating_model:
+    run: "go-task dev workflow wraps docker compose; services orchestrated in buildrun/docker/docker-compose/dev-env."
+    migrations: "Django migrations; drift caught in CI via makemigrations --check."
+    cleanup: "Cron-style jobs for expired users/tokens (0 0 * * *), storage objects (4AM, 90-day retention), tus uploads (3AM)."
+    evidence_refs: [ev:arch-settings, ev:arch-tasksqueue]
+components:
+  - id: component:api-layer
+    name: API layer (Django Ninja routers)
+    purpose: Composes domain routers into /api/v1/ with ORJSON parsing/rendering and JWT auth.
+    evidence_refs: [ev:arch-api]
+  - id: component:domain-apps
+    name: Domain applications
+    purpose: projects, stories, workflows, workspaces, users, notifications, feeds, import_export, attachments, comments.
+    evidence_refs: [ev:arch-settings]
+  - id: component:services
+    name: Service layer
+    purpose: Business logic per domain; raises TenzuServiceException/TenzuAuthException.
+    evidence_refs: [ev:arch-settings]
+  - id: component:repositories
+    name: Repository layer
+    purpose: Data access/query encapsulation per domain, plus base repositories (neighbors).
+    evidence_refs: [ev:arch-settings]
+  - id: component:models
+    name: Model layer
+    purpose: Django ORM models with shared base.db mixins (audit fields) and occ.VersionedMixin.
+    evidence_refs: [ev:arch-base-models, ev:arch-occ]
+  - id: component:base
+    name: base package
+    purpose: Shared repositories, services exceptions, db models/mixins, occ, sampledata, api.
+    evidence_refs: [ev:arch-base-models, ev:arch-occ]
+  - id: component:commons
+    name: commons package
+    purpose: Cross-cutting parsers, renderers, storage, exceptions, utils, validators, i18n, front URL helpers.
+    evidence_refs: [ev:arch-settings]
+  - id: component:events-plane
+    name: Events/pubsub plane
+    purpose: channels layer publisher (EventsManager) and WebSocket consumers (event + collaboration).
+    evidence_refs: [ev:arch-events-manager, ev:arch-consumers]
+  - id: component:collaboration-crdt
+    name: Collaboration CRDT (pycrdt)
+    purpose: Real-time collaborative story editing via YjsConsumer over WebSocket.
+    evidence_refs: [ev:arch-consumers, ev:arch-routing]
+  - id: component:task-queue
+    name: Background task queue (procrastinate)
+    purpose: Deferred email, import/export, storage cleanup jobs with memory management.
+    evidence_refs: [ev:arch-tasksqueue]
+  - id: component:auth-plane
+    name: Authentication plane
+    purpose: ninja_jwt (JWT) plus allauth social/OIDC/SAML/LDAP providers and headless API.
+    evidence_refs: [ev:arch-settings]
+  - id: component:permissions
+    name: Permissions subsystem
+    purpose: Centralized permission checks and validators consumed across API and consumers.
+    evidence_refs: [ev:arch-permissions]
+dependency_direction:
+  layering: "api -> services -> repositories -> models; all layers depend on base/ and commons/ (shared utilities, no upward dependencies into domain apps)."
+  cross_domain: "Domain apps may reference each other's models (e.g., events imports projects/workspaces models); full graph deferred to Pass 4."
+  external: "Domain apps depend on PostgreSQL (Django ORM), Redis (channels/procrastinate), S3 (storages), Sentry (sentry_sdk)."
+execution_flows:
+  - id: flow:http-api-request
+    description: HTTP request -> caddy -> ASGI http -> NinjaAPI router -> domain api -> services -> repositories -> models -> PostgreSQL -> ORJSON response.
+    evidence_refs: [ev:arch-api]
+  - id: flow:websocket-event-subscription
+    description: Client opens /events/ WS -> EventConsumer subscribes to user/project/workspace channels -> server mutations publish events via EventsManager -> channels layer -> subscribed clients.
+    evidence_refs: [ev:arch-events-manager, ev:arch-routing]
+  - id: flow:collaboration-edit
+    description: Client opens /collaboration/<project_id>/<story_ref> WS -> CollaborationConsumer (YjsConsumer) syncs pycrdt Doc updates among collaborators.
+    evidence_refs: [ev:arch-consumers, ev:arch-routing]
+  - id: flow:background-job
+    description: In-process request enqueues procrastinate task -> worker picks up job -> runs email/import-export/storage -> post-job GC/memory trim.
+    evidence_refs: [ev:arch-tasksqueue]
+side_effect_boundaries:
+  - id: se-boundary:event-publish
+    description: Service-layer mutations may trigger EventsManager.publish as a side effect to notify subscribers.
+    evidence_refs: [ev:arch-events-manager]
+  - id: se-boundary:task-enqueue
+    description: Email and import/export enqueue procrastinate jobs rather than blocking the request.
+    evidence_refs: [ev:arch-tasksqueue]
+  - id: se-boundary:storage-io
+    description: Uploads (TUS) and file storage interact with S3-compatible storage via django-storages.
+    evidence_refs: [ev:arch-tasksqueue]
+  - id: se-boundary:sentry-report
+    description: Pubsub failures and exceptions are reported to Sentry as a side effect.
+    evidence_refs: [ev:arch-events-manager]

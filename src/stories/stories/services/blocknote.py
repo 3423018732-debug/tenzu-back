@@ -29,6 +29,11 @@ logger = logging.getLogger(__name__)
 
 FileFormat = Literal["html", "md"]
 
+# Defaults extracted as module-level constants. Values must stay unchanged:
+# contract:blocknote-process-lifecycle locks TIMEOUT=5s and --max-old-space-size=4096.
+TIMEOUT_SECONDS = 5
+NODE_MAX_OLD_SPACE_SIZE_MB = 4096
+
 
 class BlockNoteInputData(TypedDict):
     id: str
@@ -44,7 +49,7 @@ class BlockNoteEmptyOutputError(Exception):
 
 
 class BlockNoteConverter(AbstractAsyncContextManager):
-    TIMEOUT = 5
+    TIMEOUT = TIMEOUT_SECONDS
 
     def __init__(self, source_format: FileFormat | None = None):
         self.source_format = source_format
@@ -59,7 +64,7 @@ class BlockNoteConverter(AbstractAsyncContextManager):
 
         self._process = await asyncio.create_subprocess_exec(
             "node",
-            "--max-old-space-size=4096",
+            f"--max-old-space-size={NODE_MAX_OLD_SPACE_SIZE_MB}",
             script_path,
             *args,
             stdin=subprocess.PIPE,
@@ -88,25 +93,41 @@ class BlockNoteConverter(AbstractAsyncContextManager):
         if outs or errs:
             logger.warning(f"leftover data in pipes STDOUT: {outs}, STDERR: {errs}")
 
+    async def _write_request(self, input_data: BlockNoteInputData) -> None:
+        # Send one object as a JSON line to Node
+        self._process.stdin.write(orjson.dumps(input_data) + b"\n")
+        try:
+            await asyncio.wait_for(
+                self._process.stdin.drain(), timeout=self.TIMEOUT
+            )
+        except BrokenPipeError:
+            _, stderr_data = await self.close_process()
+            raise RuntimeError(
+                f"Broken pipe: Node.js crashed. Details: {stderr_data}"
+            )
+
+    async def _read_response(self) -> bytes:
+        # Read the result (one line)
+        return await asyncio.wait_for(
+            self._process.stdout.readline(), timeout=self.TIMEOUT
+        )
+
+    def _parse_response(
+        self, hex_yjs_data: str
+    ) -> tuple[bytes, str | None]:
+        json_block_data = None
+        if self.source_format is not None:
+            hex_yjs_data, block_hex_data = hex_yjs_data.strip().split(":", 1)
+            json_block_data = bytes.fromhex(block_hex_data).decode("utf-8")
+        binary_yjs_data = bytes.fromhex(hex_yjs_data)
+        return binary_yjs_data, json_block_data
+
     async def convert(
         self, input_data: BlockNoteInputData
     ) -> tuple[str, bytes, str | None]:
         try:
-            # Send one object as a JSON line to Node
-            self._process.stdin.write(orjson.dumps(input_data) + b"\n")
-            try:
-                await asyncio.wait_for(
-                    self._process.stdin.drain(), timeout=self.TIMEOUT
-                )
-            except BrokenPipeError:
-                _, stderr_data = await self.close_process()
-                raise RuntimeError(
-                    f"Broken pipe: Node.js crashed. Details: {stderr_data}"
-                )
-            # Read the result (one line)
-            line = await asyncio.wait_for(
-                self._process.stdout.readline(), timeout=self.TIMEOUT
-            )
+            await self._write_request(input_data)
+            line = await self._read_response()
         except asyncio.TimeoutError:
             _, stderr_data = await self.close_process()
             raise RuntimeError(
@@ -131,9 +152,5 @@ class BlockNoteConverter(AbstractAsyncContextManager):
                 logger.error(f"convert_blocknote script error: {stderr_data}")
                 raise BlockNoteScriptError(stderr_data)
 
-        json_block_data = None
-        if self.source_format is not None:
-            hex_yjs_data, block_hex_data = hex_yjs_data.strip().split(":", 1)
-            json_block_data = bytes.fromhex(block_hex_data).decode("utf-8")
-        binary_yjs_data = bytes.fromhex(hex_yjs_data)
+        binary_yjs_data, json_block_data = self._parse_response(hex_yjs_data)
         return object_id_str, binary_yjs_data, json_block_data

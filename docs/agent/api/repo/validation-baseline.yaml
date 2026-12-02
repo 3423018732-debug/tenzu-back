@@ -1,0 +1,234 @@
+schema_version: "1.0"
+artifact: validation_baseline
+artifact_id: repo:validation-baseline
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/validation-baseline.yaml
+status: current
+evidence_mode: observed
+last_validated: "2026-12-02"
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:repo-inventory
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:val-pytest-ini
+    kind: command
+    path: src/pytest.ini
+    symbol: null
+    command: null
+    observation: pytest configured with --reuse-db --create-db, ignoring tests/integration and tests/unit by default.
+    confidence: high
+  - id: ev:val-taskfile-test
+    kind: command
+    path: buildrun/docker/docker-compose/dev-env/Taskfile.yml
+    symbol: test
+    command: task test
+    observation: Tests are run via `pytest` inside the tenzu-back container.
+    confidence: high
+  - id: ev:val-ci-test
+    kind: command
+    path: .gitlab-ci.yml
+    symbol: test
+    command: null
+    observation: CI runs pytest with coverage and junit output, plus makemigrations --check.
+    confidence: high
+  - id: ev:val-baseline-final-log
+    kind: command
+    path: ~/tenzu-back-evidence/baseline-final.log
+    symbol: null
+    command: docker compose exec tenzu-back pytest -q
+    observation: "Baseline run: 1563 passed, 1256 warnings in 48.15s (Python 3.14.10, pytest 9.1.1, 16 workers, tests.settings_test)."
+    confidence: high
+  - id: ev:val-blocknote-before-log
+    kind: command
+    path: ~/tenzu-back-evidence/blocknote-before.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    observation: "Pre-refactor BlockNote contract suite: 14 passed in 13.02s (Python 3.14.10, pytest 9.1.1, 16 workers, tests.settings_test). Empty-content baseline passed: content='' raises RuntimeError ('terminated unexpectedly', returncode -15)."
+    confidence: high
+  - id: ev:val-refactor-before-log
+    kind: command
+    path: ~/tenzu-back-evidence/refactor-before.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest -q
+    observation: "Pre-refactor full suite after adding the BlockNote contract tests: 1574 passed, 1256 warnings in 40.16s (Python 3.14.10, pytest 9.1.1, 16 workers, tests.settings_test)."
+    confidence: high
+  - id: ev:val-blocknote-stage1-log
+    kind: command
+    path: ~/tenzu-back-evidence/blocknote-stage1.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    observation: "Post-stage-1 BlockNote contract suite (private helper/constant extraction only): 14 passed in 11.83s; no test files were modified."
+    confidence: high
+  - id: ev:val-refactor-stage1-log
+    kind: command
+    path: ~/tenzu-back-evidence/refactor-stage1.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest -q
+    observation: "Post-stage-1 full suite: 1574 passed, 1254 warnings in 27.59s (Python 3.14.10, pytest 9.1.1, 16 workers, tests.settings_test)."
+    confidence: high
+unknowns:
+  - Coverage report was not produced in the baseline run (pytest -q without cov flags); coverage thresholds remain unverified.
+  - Migration drift check (makemigrations --check) and translation compile (compilemessages) were not executed in this baseline run.
+  - The latest full-suite run records 1254 warnings (baseline had 1256; incl. InsecureKeyLengthWarning and RuntimeWarning: coroutine never awaited) that are not yet triaged.
+notes: >
+  Pre-refactor validation runs captured 2026-12-02 from the docker dev-env:
+  full default suite 1574 passed, 1256 warnings in 40.16s (1563 baseline + 11 BlockNote
+  contract test items), and the BlockNote contract suite alone 14 passed in 13.02s.
+  Empty-content contract (contract:blocknote-empty-content) is now CONFIRMED by
+  test_convert_empty_content_raises_runtime_error: content='' raises RuntimeError
+  ('terminated unexpectedly') after the Node EMPTY sentinel hangs with no stderr and
+  the subprocess is terminated (returncode -15).
+  Post-stage-1 runs (private helper/constant extraction, no semantic change):
+  BlockNote contract suite 14 passed in 11.83s; full suite 1574 passed, 1254 warnings
+  in 27.59s. Public exception types, return values, conversion behavior and process
+  cleanup behavior remain unchanged; stages 2-3 stay deferred in the scoped change-guide.
+  Migration drift is still caught by `makemigrations --check` in CI; integration/unit
+  tests are excluded from the default pytest invocation and exercised separately.
+commands:
+  - id: command:pytest
+    command: pytest
+    cwd: src/
+    status: current
+    notes: "Post-stage-1 full suite passed: 1574 passed, 1254 warnings in 27.59s (16 workers); pre-refactor baseline was 1574 passed in 40.16s."
+    result:
+      passed: 1574
+      failed: 0
+      errors: 0
+      warnings: 1254
+      duration_seconds: 27.59
+    evidence_refs: [ev:val-refactor-stage1-log, ev:val-refactor-before-log, ev:val-baseline-final-log]
+  - id: command:pytest-blocknote
+    command: pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    cwd: src/
+    status: current
+    notes: "Post-stage-1 BlockNote contract suite passed: 14 passed in 11.83s (16 workers); tests unchanged by the refactor."
+    result:
+      passed: 14
+      failed: 0
+      errors: 0
+      warnings: null
+      duration_seconds: 11.83
+    evidence_refs: [ev:val-blocknote-stage1-log, ev:val-blocknote-before-log]
+  - id: command:migrate
+    command: ./manage.py migrate
+    cwd: src/
+    status: not_run
+    notes: Apply migrations; requires PostgreSQL. Not run in this baseline.
+    evidence_refs: [ev:val-taskfile-test]
+  - id: command:makemigrations-check
+    command: ./manage.py makemigrations --check
+    cwd: src/
+    status: not_run
+    notes: Verify no missing migrations; part of CI. Not run in this baseline.
+    evidence_refs: [ev:val-ci-test]
+  - id: command:compilemessages
+    command: ./manage.py compilemessages
+    cwd: src/
+    status: not_run
+    notes: Compile translations; CI runs before pytest. Not run in this baseline.
+    evidence_refs: [ev:val-ci-test]
+validation_runs:
+  - id: val-run-blocknote-contract-before
+    stage: pre-refactor
+    scope: "BlockNote converter contract suite (src/tests/stories/stories/test_service_blocknote.py)"
+    command: "docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider"
+    executed_at: "2026-12-02"
+    outcome:
+      passed: 14
+      failed: 0
+      errors: 0
+      warnings: null
+      duration_seconds: 13.02
+    notes: >
+      Covers C1-C11 contract tests: normal conversions (blocks/html/md), JSONL protocol,
+      empty content (C5 -> RuntimeError confirmed), ERROR/EMPTY sentinel, empty stdout,
+      broken pipe, read timeout, and process cleanup/kill.
+    evidence_refs: [ev:val-blocknote-before-log]
+  - id: val-run-full-suite-refactor-before
+    stage: pre-refactor
+    scope: "Full default pytest suite (src/tests)"
+    command: "docker compose run --rm tenzu-back-test pytest -q"
+    executed_at: "2026-12-02"
+    outcome:
+      passed: 1574
+      failed: 0
+      errors: 0
+      warnings: 1256
+      duration_seconds: 40.16
+    notes: >
+      1563 baseline + 11 new BlockNote contract test items; all pass. Warnings unchanged
+      (1256, untriaged: InsecureKeyLengthWarning, RuntimeWarning coroutine never awaited, PytestUnknownMarkWarning).
+    evidence_refs: [ev:val-refactor-before-log, ev:val-baseline-final-log]
+  - id: val-run-blocknote-stage1
+    stage: stage-1-refactor
+    scope: "BlockNote converter contract suite (src/tests/stories/stories/test_service_blocknote.py)"
+    command: "docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider"
+    executed_at: "2026-12-02"
+    outcome:
+      passed: 14
+      failed: 0
+      errors: 0
+      warnings: null
+      duration_seconds: 11.83
+    notes: >
+      Stage 1 (private helper/constant extraction only) verification: all 14
+      characterization tests pass with zero test-file diff; exception types, return
+      values, conversion behavior and process cleanup behavior unchanged.
+    evidence_refs: [ev:val-blocknote-stage1-log, ev:val-blocknote-before-log]
+  - id: val-run-full-suite-stage1
+    stage: stage-1-refactor
+    scope: "Full default pytest suite (src/tests)"
+    command: "docker compose run --rm tenzu-back-test pytest -q"
+    executed_at: "2026-12-02"
+    outcome:
+      passed: 1574
+      failed: 0
+      errors: 0
+      warnings: 1254
+      duration_seconds: 27.59
+    notes: >
+      Stage 1 full regression: 1574 passed; warnings 1254 (within triaged baseline
+      noise). import_export consumer tests green; no contract/invariant artifacts changed.
+    evidence_refs: [ev:val-refactor-stage1-log, ev:val-refactor-before-log]
+blockers:
+  - id: blocker:docker-env
+    description: Running the suite requires the docker dev-env (PostgreSQL/Redis/MinIO); pre-refactor and stage-1 runs were captured via `docker compose run --rm tenzu-back-test` in this workspace.
+    severity: medium
+    evidence_refs: [ev:val-refactor-stage1-log, ev:val-blocknote-stage1-log, ev:val-refactor-before-log, ev:val-blocknote-before-log]
+  - id: blocker:dependencies
+    description: Python dependencies are pinned in requirement lockfiles but not installed in this environment.
+    severity: medium
+    evidence_refs: [ev:val-taskfile-test]
+  - id: blocker:untriaged-warnings
+    description: 1254 pytest warnings in the latest run (InsecureKeyLengthWarning, RuntimeWarning coroutine never awaited, missing static dir) remain untriaged.
+    severity: low
+    evidence_refs: [ev:val-refactor-stage1-log]
+  - id: blocker:source-contrib-policy
+    description: CONTRIBUTING.md states the project is not ready to receive source contributions; limits external change workflow.
+    severity: medium
+    evidence_refs: []
+recommended_order:
+  - order: 1
+    command_id: command:migrate
+    note: Ensure DB schema is up to date before running tests.
+  - order: 2
+    command_id: command:compilemessages
+    note: Compile translations required by the test suite.
+  - order: 3
+    command_id: command:pytest
+    note: "Run the main test suite (pre-refactor: 1574 passed in 40.16s)."
+  - order: 4
+    command_id: command:pytest-blocknote
+    note: Run the BlockNote contract suite in isolation (14 passed in 13.02s).
+  - order: 5
+    command_id: command:makemigrations-check
+    note: Confirm no ungenerated migrations remain.

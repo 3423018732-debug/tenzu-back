@@ -16,9 +16,83 @@
 #
 # You can contact BIRU at ask@biru.sh
 
-import orjson
+import asyncio
 
-from stories.stories.services.blocknote import BlockNoteConverter
+import orjson
+import pytest
+
+from stories.stories.services.blocknote import (
+    BlockNoteConverter,
+    BlockNoteEmptyOutputError,
+    BlockNoteScriptError,
+)
+
+
+class _FakeStream:
+    def __init__(self, *, readline_result=b"", write_error=None, drain_error=None):
+        self._readline_result = readline_result
+        self._write_error = write_error
+        self._drain_error = drain_error
+        self.written = []
+        self.closed = False
+
+    def write(self, data):
+        self.written.append(data)
+        if self._write_error is not None:
+            raise self._write_error
+
+    async def drain(self):
+        if self._drain_error is not None:
+            raise self._drain_error
+
+    def close(self):
+        self.closed = True
+
+    async def readline(self):
+        if isinstance(self._readline_result, BaseException):
+            raise self._readline_result
+        return self._readline_result
+
+
+class _FakeProcess:
+    def __init__(
+        self,
+        *,
+        stdout_result=b"",
+        stderr_result=b"",
+        write_error=None,
+        drain_error=None,
+        returncode=None,
+        communicate_results=None,
+    ):
+        self.stdin = _FakeStream(write_error=write_error, drain_error=drain_error)
+        self.stdout = _FakeStream(readline_result=stdout_result)
+        self.stderr = _FakeStream(readline_result=stderr_result)
+        self.returncode = returncode
+        self.terminated = False
+        self.killed = False
+        self._communicate_results = (
+            communicate_results if communicate_results is not None else [(b"", b"")]
+        )
+        self._communicate_call = 0
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = -15
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    async def communicate(self):
+        index = self._communicate_call
+        self._communicate_call += 1
+        if index >= len(self._communicate_results):
+            return (b"", b"")
+        result = self._communicate_results[index]
+        if isinstance(result, BaseException):
+            raise result
+        return result
 
 
 async def test_convert_blocks_data():
@@ -58,3 +132,168 @@ async def test_convert_markdown_data():
     assert string_id == "0"
     assert isinstance(binary_data, bytes)
     assert block_data is not None and orjson.loads(block_data)
+
+
+async def test_convert_writes_jsonl_protocol():
+    """Normal conversion unit check — contract:blocknote-jsonl-protocol."""
+    content = '{"type":"paragraph"}'
+    fake_process = _FakeProcess(stdout_result=b"0:0a\n")
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    string_id, binary_data, json_block_data = await converter.convert(
+        {"id": "0", "content": content}
+    )
+
+    assert fake_process.stdin.written == [
+        orjson.dumps({"id": "0", "content": content}) + b"\n"
+    ]
+    assert string_id == "0"
+    assert binary_data == b"\n"
+    assert json_block_data is None
+
+
+async def test_convert_empty_content_raises_runtime_error():
+    """C5 — contract:blocknote-empty-content.
+
+    Locks the currently unverified empty-content behavior: the Node script emits
+    ``EMPTY`` and then hangs with no stderr, so the stderr readline times out and
+    the converter surfaces a RuntimeError after terminating the process.
+    """
+    converter = BlockNoteConverter()
+    async with converter:
+        with pytest.raises(RuntimeError) as exc_info:
+            await converter.convert({"id": "0", "content": ""})
+
+    assert "terminated unexpectedly" in str(exc_info.value)
+    assert converter._process.returncode is not None
+    assert converter._process.returncode == -15
+
+
+async def test_convert_empty_html_content_returns_parseable_json():
+    """C6 — contract:blocknote-empty-content."""
+    converter = BlockNoteConverter(source_format="html")
+    async with converter:
+        string_id, binary_data, json_block_data = await converter.convert(
+            {"id": "0", "content": "<p></p>"}
+        )
+
+    assert converter._process.returncode is not None
+    assert string_id == "0"
+    assert isinstance(binary_data, bytes)
+    assert binary_data
+    assert json_block_data is not None
+    assert isinstance(orjson.loads(json_block_data), list)
+
+
+@pytest.mark.parametrize("sentinel", ["ERROR", "EMPTY"])
+async def test_convert_sentinel_raises_blocknote_script_error(sentinel):
+    """C7 — contract:blocknote-error-mapping."""
+    stderr = b"Error on object 0: boom\n"
+    fake_process = _FakeProcess(
+        stdout_result=f"0:{sentinel}\n".encode(),
+        stderr_result=stderr,
+    )
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    with pytest.raises(BlockNoteScriptError) as exc_info:
+        await converter.convert({"id": "0", "content": "bad"})
+
+    assert "boom" in str(exc_info.value)
+    assert fake_process.stdin.written
+
+
+async def test_convert_empty_stdout_raises_blocknote_empty_output_error():
+    """C8 — contract:blocknote-error-mapping."""
+    fake_process = _FakeProcess(stdout_result=b"")
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    with pytest.raises(BlockNoteEmptyOutputError) as exc_info:
+        await converter.convert({"id": "0", "content": "anything"})
+
+    assert "Error output:" in str(exc_info.value)
+    assert fake_process.terminated is True
+    assert fake_process.returncode == -15
+
+
+async def test_convert_broken_pipe_on_drain_raises_runtime_error():
+    """C9 — contract:blocknote-error-mapping (guarded drain path)."""
+    fake_process = _FakeProcess(
+        drain_error=BrokenPipeError(),
+        communicate_results=[(b"", b"stderr detail")],
+    )
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await converter.convert({"id": "0", "content": "anything"})
+
+    message = str(exc_info.value)
+    assert "Broken pipe" in message
+    assert "stderr detail" in message
+    assert fake_process.terminated is True
+    assert fake_process.returncode == -15
+
+
+async def test_convert_broken_pipe_on_write_leaks_broken_pipe_error():
+    """C9 known gap — contract:blocknote-exception-consistency.
+
+    ``stdin.write()`` is currently outside the try/except that wraps ``drain()``
+    and ``readline()``, so a BrokenPipeError raised by the write call itself leaks
+    unmapped. This test baselines that inconsistency without fixing it.
+    """
+    fake_process = _FakeProcess(write_error=BrokenPipeError())
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    with pytest.raises(BrokenPipeError):
+        await converter.convert({"id": "0", "content": "anything"})
+
+
+async def test_convert_read_timeout_raises_runtime_error_and_terminates_process():
+    """C10 read-timeout path — contract:blocknote-error-mapping / contract:blocknote-process-lifecycle."""
+    fake_process = _FakeProcess(
+        stdout_result=asyncio.TimeoutError(),
+        communicate_results=[(b"", b"")],
+    )
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    with pytest.raises(RuntimeError) as exc_info:
+        await converter.convert({"id": "0", "content": "anything"})
+
+    message = str(exc_info.value)
+    assert "terminated unexpectedly" in message
+    assert "code -15" in message
+    assert fake_process.terminated is True
+    assert fake_process.returncode == -15
+
+
+async def test_close_process_timeout_kills_process():
+    """C10 kill path — contract:blocknote-process-lifecycle."""
+    fake_process = _FakeProcess(
+        communicate_results=[asyncio.TimeoutError(), (b"", b"tail")]
+    )
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    result = await converter.close_process()
+    if asyncio.iscoroutine(result):
+        result = await result
+
+    assert fake_process.killed is True
+    assert fake_process.returncode == -9
+
+
+async def test_close_process_returns_empty_when_process_already_exited():
+    """C11 cleanup — contract:blocknote-process-lifecycle."""
+    fake_process = _FakeProcess(returncode=0)
+    converter = BlockNoteConverter()
+    converter._process = fake_process
+
+    assert await converter.close_process() == ("", "")
+    assert fake_process.stdin.closed is True
+    assert fake_process.terminated is False
+    assert fake_process.killed is False

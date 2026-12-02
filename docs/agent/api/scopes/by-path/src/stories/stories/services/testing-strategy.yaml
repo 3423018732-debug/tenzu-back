@@ -1,0 +1,223 @@
+schema_version: "1.0"
+artifact: testing_strategy
+artifact_id: scope:src/stories/stories/services/testing-strategy
+scope:
+  id: scope:src/stories/stories/services
+  kind: path
+  source: src/stories/stories/services/blocknote.py
+  docs_path: docs/agent/api/scopes/by-path/src/stories/stories/services/testing-strategy.yaml
+status: current
+evidence_mode: observed
+last_validated: null
+owners:
+  primary: scope:stories
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+    - repo:architecture
+    - repo:data-model
+    - repo:invariants
+    - repo:dependency-rules
+    - repo:design-issues
+    - repo:validation-baseline
+  scopes:
+    - scope:stories
+    - scope:src/stories/stories/services
+  contracts: []
+evidence:
+  - id: ev:ts-blocknote-source
+    kind: symbol
+    path: src/stories/stories/services/blocknote.py
+    symbol: BlockNoteConverter
+    command: null
+    observation: "BlockNoteConverter is an AbstractAsyncContextManager that spawns a Node.js subprocess (convert_blocknote.mjs) with --max-old-space-size=4096, streams JSONL on stdin/stdout, and has 5s TIMEOUT with kill-on-timeout."
+    confidence: high
+  - id: ev:ts-blocknote-tests
+    kind: symbol
+    path: src/tests/stories/stories/test_service_blocknote.py
+    symbol: test_convert_blocks_data
+    command: null
+    observation: "14 contract tests (C1-C11) cover blocks/HTML/Markdown conversions, JSONL protocol, empty content, ERROR/EMPTY sentinel, empty stdout, broken pipe, read timeout, and process cleanup/kill; all pass via command:pytest-blocknote."
+    confidence: high
+  - id: ev:ts-blocknote-migration
+    kind: symbol
+    path: src/stories/stories/migrations/_data.py
+    symbol: migrate_story_in_batches
+    command: null
+    observation: A data migration reuses BlockNoteConverter in batches (BULK_SIZE=250) to populate description_binary from description, catching BlockNoteScriptError and continuing.
+    confidence: high
+  - id: ev:ts-blocknote-script
+    kind: symbol
+    path: src/scripts/convert_blocknote.mjs
+    symbol: getArgs
+    command: null
+    observation: Node script depends on @blocknote/server-util, @blocknote/core, @blocknote/code-block, yjs; supports --fromFormat=html|md for parse conversion.
+    confidence: high
+  - id: ev:ts-baseline
+    kind: command
+    path: ~/tenzu-back-evidence/refactor-stage1.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest -q
+    observation: "Blocknote contract suite 14/14 passed (13.02s pre-refactor, 11.83s post-stage-1); full suite 1574 passed, 1254 warnings in 27.59s (post-stage-1)."
+    confidence: high
+  - id: ev:ts-pytest-ini
+    kind: command
+    path: src/pytest.ini
+    symbol: null
+    command: null
+    observation: pytest uses --reuse-db --create-db, asyncio_mode=auto, xdist (16 workers), and ignores tests/integration + tests/unit by default.
+    confidence: high
+  - id: ev:ts-package-json
+    kind: symbol
+    path: src/scripts/package.json
+    symbol: null
+    command: null
+    observation: "scripts package declares no test script (test -> exit 1); Node dependencies are BlockNote + yjs only."
+    confidence: high
+unknowns:
+  - Error/timeout paths are now exercised by the 14 contract tests; still untested: ValueError from malformed hex/colon parsing and real-subprocess (vs fake-stream) write()-raised BrokenPipeError.
+  - The migration path (migrate_story_in_batches) has no direct test; its batch/error-continue behavior is untested.
+  - The Node script itself (convert_blocknote.mjs) has no JS-level test harness (package.json test script is a stub).
+  - Concurrency/load behavior of one Node process per converter under many concurrent stories is not validated.
+  - Exact relationship between description_binary (Yjs) and the collaboration CRDT (pycrdt) round-trip is not asserted by tests.
+  - risk_to_test_priorities.risk_ref IDs (risk:subprocess-resource-exhaustion, risk:conversion-data-loss, risk:cross-runtime-contract-drift, risk:crdt-fidelity) are forward references to the future repo:risk-register (Pass 5), not yet written; each entry is annotated risk_ref_status: unconfirmed and no risk evidence is fabricated.
+notes: >
+  The BlockNote bridge is a security/reliability-sensitive subprocess boundary: it shells out
+  to Node.js, reads unbounded stdout (limit=sys.maxsize), and is also invoked during a data
+  migration. Current test coverage is happy-path only, leaving the error/timeout/cleanup and
+  migration paths unguarded. These gaps map to the reliability/security quality attributes.
+  The risk_ref entries reference planned risk-register records to be created in Pass 5.
+test_structure:
+  - layer: unit
+    path: src/tests/stories/stories/test_service_blocknote.py
+    description: "14 async contract tests (C1-C11) invoking BlockNoteConverter.convert/close_process; assert return shape, JSONL protocol, exception mapping, empty content, and process cleanup."
+    evidence_refs: [ev:ts-blocknote-tests]
+  - layer: migration
+    path: src/stories/stories/migrations/_data.py
+    description: Data migration reusing the converter for batch story migration (not a test, but a production code path needing coverage).
+    evidence_refs: [ev:ts-blocknote-migration]
+  - layer: integration
+    path: src/tests/integration/taiga
+    description: Taiga integration tests exist but are excluded from default pytest run (pytest.ini --ignore).
+    evidence_refs: [ev:ts-pytest-ini]
+quality_attribute_coverage:
+  - quality_attribute: Reliability
+    coverage: partial
+    notes: Timeout/crash/broken-pipe, ERROR/EMPTY sentinel, empty output, cleanup and kill-on-timeout branches are exercised by the 14 contract tests; malformed-output ValueError path remains untested.
+    evidence_refs: [ev:ts-blocknote-source, ev:ts-blocknote-tests]
+  - quality_attribute: Security
+    coverage: low
+    notes: No test asserts bounds on Node output size despite limit=sys.maxsize; no input-sanitization or resource-exhaustion test for the subprocess stream.
+    evidence_refs: [ev:ts-blocknote-source]
+  - quality_attribute: Real-time collaboration
+    coverage: low
+    notes: Yjs binary output type is asserted but not round-tripped through the CRDT (pycrdt) to prove data fidelity.
+    evidence_refs: [ev:ts-blocknote-tests]
+  - quality_attribute: Maintainability
+    coverage: partial
+    notes: The subprocess/migration duplication is spread across blocknote.py, _data.py, and the .mjs script with no shared contract test.
+    evidence_refs: [ev:ts-blocknote-migration]
+  - quality_attribute: Operability
+    coverage: low
+    notes: No test verifies process cleanup on exceptions, resource reclamation, or behavior under concurrency.
+    evidence_refs: [ev:ts-blocknote-source]
+coverage_gaps:
+  - id: gap:blocknote-error-paths
+    description: "Remaining untested error branches: ValueError from malformed hex/colon parsing and real-subprocess write()-raised BrokenPipeError; sentinel/empty-output/broken-pipe-drain/read-timeout/cleanup/kill are now covered by the 14 contract tests."
+    severity: low
+    related_refs: [testplan:blocknote-error-handling]
+    evidence_refs: [ev:ts-blocknote-source, ev:ts-blocknote-tests]
+  - id: gap:blocknote-migration
+    description: migrate_story_in_batches (batch=250, continue-on-error, bulk_update) has no direct test and would run silently during migrations.
+    severity: high
+    related_refs: [testplan:blocknote-migration]
+    evidence_refs: [ev:ts-blocknote-migration]
+  - id: gap:blocknote-js-script
+    description: convert_blocknote.mjs has no test harness (package.json test is a stub); argument parsing and format dispatch are unverified at the JS level.
+    severity: medium
+    related_refs: [testplan:blocknote-js-contract]
+    evidence_refs: [ev:ts-blocknote-script, ev:ts-package-json]
+  - id: gap:blocknote-resource-bounds
+    description: No test enforces output size limits, max-old-space-size behavior, or protection against oversized/malformed input to the subprocess.
+    severity: medium
+    related_refs: [testplan:blocknote-resource-guard]
+    evidence_refs: [ev:ts-blocknote-source]
+  - id: gap:blocknote-crdt-roundtrip
+    description: No round-trip assertion that Yjs binary from the converter is readable by the collaboration consumer (pycrdt) and preserves content.
+    severity: medium
+    related_refs: [testplan:blocknote-crdt-fidelity]
+    evidence_refs: [ev:ts-blocknote-tests]
+risk_to_test_priorities:
+  - risk_ref: risk:subprocess-resource-exhaustion
+    risk_ref_status: unconfirmed
+    priority: high
+    rationale: Unbounded stdout (limit=sys.maxsize) and a spawned Node process per converter create a DoS/memory-exhaustion surface.
+    related_refs: [testplan:blocknote-resource-guard]
+    evidence_refs: [ev:ts-blocknote-source]
+  - risk_ref: risk:conversion-data-loss
+    risk_ref_status: unconfirmed
+    priority: high
+    rationale: Conversion silently skips stories on BlockNoteScriptError during migration, risking silent description loss.
+    related_refs: [testplan:blocknote-migration, testplan:blocknote-error-handling]
+    evidence_refs: [ev:ts-blocknote-migration]
+  - risk_ref: risk:cross-runtime-contract-drift
+    risk_ref_status: unconfirmed
+    priority: medium
+    rationale: The Python/Node JSONL contract (id/content in, id:hex out) and format dispatch are not contract-tested, so drift breaks conversion.
+    related_refs: [testplan:blocknote-js-contract]
+    evidence_refs: [ev:ts-blocknote-script]
+  - risk_ref: risk:crdt-fidelity
+    risk_ref_status: unconfirmed
+    priority: medium
+    rationale: Failing to preserve Yjs data fidelity would corrupt collaborative stories without detection.
+    related_refs: [testplan:blocknote-crdt-fidelity]
+    evidence_refs: [ev:ts-blocknote-tests]
+known_blockers:
+  - id: blocker:blocknote-node-runtime
+    description: BlockNote tests require the Node.js toolchain and node_modules in src/scripts; CI runs npm ci before pytest, but local runs may lack it.
+    severity: medium
+    evidence_refs: [ev:ts-baseline, ev:ts-package-json]
+  - id: blocker:blocknote-no-js-test-runner
+    description: No JS test runner configured for convert_blocknote.mjs, blocking direct script-level tests.
+    severity: medium
+    evidence_refs: [ev:ts-package-json]
+  - id: blocker:blocknote-integration-excluded
+    description: Default pytest invocation ignores tests/integration and tests/unit, so any blocknote integration tests added there would not run in the default suite.
+    severity: low
+    evidence_refs: [ev:ts-pytest-ini]
+operability_checks:
+  - check: process_cleanup
+    description: Verify the Node.js subprocess is terminated and no zombie/leaked processes remain after context exit, including on exception paths.
+    evidence_refs: [ev:ts-blocknote-source]
+  - check: memory_bounds
+    description: Verify --max-old-space-size=4096 is sufficient and that unbounded stdout doesn't grow unsafely under large inputs.
+    evidence_refs: [ev:ts-blocknote-source]
+  - check: migration_idempotency
+    description: Verify migrate_story_in_batches is idempotent and records skipped/failed story IDs for later reconciliation.
+    evidence_refs: [ev:ts-blocknote-migration]
+  - check: dependency_coverage
+    description: Confirm src/scripts/node_modules is present in all environments that run blocknote tests (CI and dev).
+    evidence_refs: [ev:ts-baseline]
+test_plans:
+  - id: testplan:blocknote-error-handling
+    objective: Exercise every error branch (BlockNoteScriptError, BlockNoteEmptyOutputError, BrokenPipeError, asyncio.TimeoutError, ERROR/EMPTY sentinel) and assert the converter cleans up the subprocess and surfaces a clear exception.
+    layer: unit
+    related_refs: [gap:blocknote-error-paths, risk:conversion-data-loss]
+  - id: testplan:blocknote-migration
+    objective: Test migrate_story_in_batches covering batch boundary (250), continue-on-error, bulk_update correctness, and idempotency.
+    layer: migration
+    related_refs: [gap:blocknote-migration, risk:conversion-data-loss]
+  - id: testplan:blocknote-js-contract
+    objective: Add a JS-level test for convert_blocknote.mjs argument parsing and format dispatch, plus a cross-runtime contract test pinning the JSONL wire format.
+    layer: integration
+    related_refs: [gap:blocknote-js-script, risk:cross-runtime-contract-drift]
+  - id: testplan:blocknote-resource-guard
+    objective: Add tests/fixtures for oversized or malformed input and assert bounds/timeouts prevent resource exhaustion.
+    layer: unit
+    related_refs: [gap:blocknote-resource-bounds, risk:subprocess-resource-exhaustion]
+  - id: testplan:blocknote-crdt-fidelity
+    objective: Round-trip the converted Yjs binary through pycrdt and assert content fidelity across blocks/HTML/Markdown inputs.
+    layer: integration
+    related_refs: [gap:blocknote-crdt-roundtrip, risk:crdt-fidelity]

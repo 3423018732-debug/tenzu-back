@@ -1,0 +1,164 @@
+schema_version: "1.0"
+artifact: dependency_rules
+artifact_id: repo:dependency-rules
+scope:
+  id: scope:repo
+  kind: repo
+  source: null
+  docs_path: docs/agent/api/repo/dependency-rules.yaml
+status: current
+evidence_mode: observed
+last_validated: null
+owners:
+  primary: null
+  source_of_truth: true
+depends_on:
+  artifacts:
+    - repo:scopes
+    - repo:repo-inventory
+    - repo:architecture
+    - repo:data-model
+    - repo:invariants
+  scopes:
+    - scope:repo
+  contracts: []
+evidence:
+  - id: ev:dep-import-counts
+    kind: command
+    path: src/
+    symbol: null
+    command: grep -rhoE "from <app>" src --include="*.py"
+    observation: "Import frequency of shared modules: commons(241), projects(209), base(174), workspaces(154), stories(140), ninja_jwt(128), users(111), memberships(105), permissions(91), import_export(78), events(57), workflows(41), comments(35), feeds(27), attachments(26), notifications(23)."
+    confidence: high
+  - id: ev:dep-base-violation
+    kind: symbol
+    path: src/base/sampledata/factories.py
+    symbol: null
+    command: null
+    observation: base/sampledata imports domain models (projects, stories, workflows, workspaces, users, comments) — shared layer depending upward into domain apps.
+    confidence: high
+  - id: ev:dep-commons-violation
+    kind: symbol
+    path: src/commons/storage/permissions.py
+    symbol: null
+    command: null
+    observation: commons/storage imports domain permissions/models (projects, workspaces, users) — shared layer depending upward into domain apps.
+    confidence: high
+  - id: ev:dep-memberships-cycle
+    kind: symbol
+    path: src/memberships/permissions.py
+    symbol: null
+    command: null
+    observation: memberships/permissions.py and repositories.py import projects.projects.models and workspaces.workspaces.models while projects/workspaces import memberships.models — bidirectional coupling.
+    confidence: high
+  - id: ev:dep-events-hub
+    kind: symbol
+    path: src/events/event_manager.py
+    symbol: EventsManager
+    command: null
+    observation: events module imports services/models/permissions from projects, workspaces, stories, users — a central integration hub.
+    confidence: high
+  - id: ev:dep-users-leaf
+    kind: symbol
+    path: src/users/models.py
+    symbol: User
+    command: null
+    observation: users is imported by nearly every domain (attachments, comments, feeds, memberships, notifications, projects, stories, ninja_jwt) — a foundational leaf that most others depend on.
+    confidence: high
+unknowns:
+  - No dependency-linting tool (import-linter, layer-linter) is configured; rules below are inferred from import structure, not enforced.
+  - The exact intended layering (which shared package may import which domain) is not documented; base/ and commons/ import rules are inferred as "should be domain-agnostic" but there is no stated policy.
+  - "`configurations/api.py` intentionally composes all routers and imports all domains — treated as composition root, not a violation."
+notes: >
+  Tenzu is a Django monolith without a module-boundary enforcement tool. The intended
+  contract is api -> services -> repositories -> models within each domain, with base/ and
+  commons/ as domain-agnostic shared layers. In practice base/sampledata and commons/storage
+  reach upward into domain apps, memberships and projects/workspaces are bidirectionally
+  coupled, and events/ is a deliberate cross-domain integration hub.
+layers:
+  - name: composition-root
+    description: configurations/api.py, urls.py, asgi.py — intentionally imports and wires all domain routers.
+    evidence_refs: [ev:dep-import-counts]
+  - name: domain-apps
+    description: projects, stories, workflows, workspaces, users, notifications, feeds, import_export, attachments, comments.
+    evidence_refs: [ev:dep-import-counts]
+  - name: shared-generic
+    description: base/ (db models/mixins, occ, repositories, services exceptions) and commons/ (parsers, renderers, utils, validators, storage).
+    evidence_refs: [ev:dep-base-violation, ev:dep-commons-violation]
+  - name: cross-cutting
+    description: events (pubsub), permissions (authz), memberships (role/membership abstraction), ninja_jwt (auth), tasksqueue (background jobs).
+    evidence_refs: [ev:dep-events-hub, ev:dep-memberships-cycle]
+rules:
+  - id: rule:intra-app-layering
+    name: api -> services -> repositories -> models
+    description: Within each domain app, the API layer calls services, which use repositories, which access models; no upward calls within the app.
+    kind: layering
+    evidence_refs: [ev:dep-import-counts]
+  - id: rule:shared-agnostic
+    name: base/ and commons/ stay domain-agnostic
+    description: Shared packages should not import domain apps (projects/stories/workflows/workspaces/users/...).
+    kind: layering
+    evidence_refs: [ev:dep-base-violation, ev:dep-commons-violation]
+  - id: rule:cross-cutting-hub
+    name: events/permissions/memberships are cross-cutting hubs
+    description: events, permissions, and memberships may reference multiple domains but should not be imported back in a way that forms cycles.
+    kind: coupling
+    evidence_refs: [ev:dep-events-hub, ev:dep-memberships-cycle]
+  - id: rule:users-leaf
+    name: users is a foundational leaf
+    description: users/models.User is depended upon by nearly all apps and should itself depend on nothing domain-specific.
+    kind: coupling
+    evidence_refs: [ev:dep-users-leaf]
+allowed_dependencies:
+  - from: domain-apps
+    to: shared-generic
+    note: Domain apps may import base/ and commons/ utilities.
+  - from: domain-apps
+    to: users
+    note: Domain apps commonly import users.models.User for FK/audit references.
+  - from: domain-apps
+    to: permissions
+    note: Domain apps import permissions checks and choices.
+  - from: composition-root
+    to: all
+    note: configurations/ wires all routers and apps.
+  - from: events
+    to: domain-apps
+    note: events/ is the pubsub integration hub and may import domain services/models/permissions.
+violations:
+  - id: violation:base-sampledata-upward
+    description: base/sampledata/ (factories, demo_data, test_data, load_sampledata command) imports domain models and services, violating the shared-layer agnostic rule.
+    rule_ref: rule:shared-agnostic
+    severity: medium
+    evidence_refs: [ev:dep-base-violation]
+  - id: violation:commons-storage-upward
+    description: commons/storage/permissions.py imports projects/workspaces permissions and users — shared storage layer reaching into domain apps.
+    rule_ref: rule:shared-agnostic
+    severity: medium
+    evidence_refs: [ev:dep-commons-violation]
+  - id: violation:memberships-projects-workspaces-cycle
+    description: memberships/permissions.py and repositories.py import projects.projects.models and workspaces.workspaces.models, while projects/workspaces import memberships.models — bidirectional coupling between the role abstraction and its concrete users.
+    rule_ref: rule:cross-cutting-hub
+    severity: medium
+    evidence_refs: [ev:dep-memberships-cycle]
+coupling_hotspots:
+  - id: hotspot:events-hub
+    name: events integration hub
+    description: events/ imports services/models/permissions from projects, workspaces, stories, and users; any change to those domains risks touching event publishing.
+    evidence_refs: [ev:dep-events-hub]
+  - id: hotspot:users-model
+    name: User model fan-in
+    description: User is imported by 15+ modules across attachments, comments, feeds, memberships, notifications, ninja_jwt, projects, stories; a high fan-in leaf prone to breakage on schema change.
+    evidence_refs: [ev:dep-users-leaf]
+  - id: hotspot:memberships-abstraction
+    name: memberships/roles metaclass
+    description: RoleBase/Role metaclass generates ProjectRole/WorkspaceRole models in projects/workspaces apps while memberships also references them — the highest structural coupling, with concurrency concerns noted in services.
+    evidence_refs: [ev:dep-memberships-cycle]
+  - id: hotspot:import-export-fan-out
+    name: import_export fan-out
+    description: import_export imports projects, workspaces, stories, users, memberships, attachments, comments — the widest fan-out domain, reflecting its cross-cutting data-migration role.
+    evidence_refs: [ev:dep-import-counts]
+  - id: hotspot:storage-cross-cutting
+    name: commons/storage shared across upload + retention
+    description: commons/storage services both generic storage and tus resumable upload, while also reaching into domain permissions — mixing infrastructure with domain authorization.
+    evidence_refs: [ev:dep-commons-violation]
