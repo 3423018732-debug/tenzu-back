@@ -54,6 +54,13 @@ evidence:
     command: null
     observation: GitLab CI builds images, runs pytest, checks migrations.
     confidence: high
+  - id: ev:inv-pytest-blocknote
+    kind: command
+    path: ~/tenzu-back-evidence/blocknote-stage1.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    observation: "BlockNote contract suite invocation verified post-stage-1: 14 passed in 11.83s."
+    confidence: high
 unknowns:
   - No pyproject.toml at repo root; dependency management is via pip-tools requirement files under buildrun/docker/tenzu/requirements.
   - No dedicated lint/format config beyond .pre-commit-config.yaml and .mypy.ini/ruff (referenced but not verified).
@@ -199,6 +206,11 @@ commands:
     cwd: src/
     purpose: Run test suite (see pytest.ini for default options).
     evidence_refs: [ev:inv-taskfile]
+  - id: command:pytest-blocknote
+    command: pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    cwd: src/
+    purpose: Run the BlockNote converter contract suite in isolation (C1-C11 characterization tests).
+    evidence_refs: [ev:inv-pytest-blocknote]
   - id: command:procrastinate-worker
     command: python manage.py procrastinate worker
     cwd: src/

@@ -39,7 +39,7 @@ evidence:
     path: src/tests/stories/stories/test_service_blocknote.py
     symbol: test_convert_blocks_data
     command: null
-    observation: Three tests cover blocks-to-Yjs binary, HTML-to-blocks+Yjs, and Markdown-to-blocks+Yjs conversions; asserts returncode is not None and output types/parsability.
+    observation: "14 contract tests (C1-C11) cover blocks/HTML/Markdown conversions, JSONL protocol, empty content, ERROR/EMPTY sentinel, empty stdout, broken pipe, read timeout, and process cleanup/kill; all pass via command:pytest-blocknote."
     confidence: high
   - id: ev:ts-blocknote-migration
     kind: symbol
@@ -57,10 +57,10 @@ evidence:
     confidence: high
   - id: ev:ts-baseline
     kind: command
-    path: ~/tenzu-back-evidence/baseline-final.log
+    path: ~/tenzu-back-evidence/refactor-stage1.log
     symbol: null
-    command: docker compose exec tenzu-back pytest -q
-    observation: Blocknote tests PASSED in baseline (test_convert_blocks_data, test_convert_html_data, test_convert_markdown_data); overall 1563 passed.
+    command: docker compose run --rm tenzu-back-test pytest -q
+    observation: "Blocknote contract suite 14/14 passed (13.02s pre-refactor, 11.83s post-stage-1); full suite 1574 passed, 1254 warnings in 27.59s (post-stage-1)."
     confidence: high
   - id: ev:ts-pytest-ini
     kind: command
@@ -77,12 +77,12 @@ evidence:
     observation: "scripts package declares no test script (test -> exit 1); Node dependencies are BlockNote + yjs only."
     confidence: high
 unknowns:
-  - No unit tests exercise the error/timeout paths (BlockNoteScriptError, BlockNoteEmptyOutputError, BrokenPipe, asyncio.TimeoutError) — only happy-path conversion is covered.
+  - Error/timeout paths are now exercised by the 14 contract tests; still untested: ValueError from malformed hex/colon parsing and real-subprocess (vs fake-stream) write()-raised BrokenPipeError.
   - The migration path (migrate_story_in_batches) has no direct test; its batch/error-continue behavior is untested.
   - The Node script itself (convert_blocknote.mjs) has no JS-level test harness (package.json test script is a stub).
   - Concurrency/load behavior of one Node process per converter under many concurrent stories is not validated.
   - Exact relationship between description_binary (Yjs) and the collaboration CRDT (pycrdt) round-trip is not asserted by tests.
-  - risk_to_test_priorities.risk_ref IDs (risk:subprocess-resource-exhaustion, risk:conversion-data-loss, risk:cross-runtime-contract-drift, risk:crdt-fidelity) are forward references to the future repo:risk-register (Pass 5), not yet written.
+  - risk_to_test_priorities.risk_ref IDs (risk:subprocess-resource-exhaustion, risk:conversion-data-loss, risk:cross-runtime-contract-drift, risk:crdt-fidelity) are forward references to the future repo:risk-register (Pass 5), not yet written; each entry is annotated risk_ref_status: unconfirmed and no risk evidence is fabricated.
 notes: >
   The BlockNote bridge is a security/reliability-sensitive subprocess boundary: it shells out
   to Node.js, reads unbounded stdout (limit=sys.maxsize), and is also invoked during a data
@@ -92,7 +92,7 @@ notes: >
 test_structure:
   - layer: unit
     path: src/tests/stories/stories/test_service_blocknote.py
-    description: Async pytest tests invoking BlockNoteConverter.convert for blocks/HTML/Markdown; assert process termination and output shape.
+    description: "14 async contract tests (C1-C11) invoking BlockNoteConverter.convert/close_process; assert return shape, JSONL protocol, exception mapping, empty content, and process cleanup."
     evidence_refs: [ev:ts-blocknote-tests]
   - layer: migration
     path: src/stories/stories/migrations/_data.py
@@ -105,7 +105,7 @@ test_structure:
 quality_attribute_coverage:
   - quality_attribute: Reliability
     coverage: partial
-    notes: Happy-path conversion is covered; timeout/crash/broken-pipe and kill-on-timeout branches are not exercised.
+    notes: Timeout/crash/broken-pipe, ERROR/EMPTY sentinel, empty output, cleanup and kill-on-timeout branches are exercised by the 14 contract tests; malformed-output ValueError path remains untested.
     evidence_refs: [ev:ts-blocknote-source, ev:ts-blocknote-tests]
   - quality_attribute: Security
     coverage: low
@@ -125,10 +125,10 @@ quality_attribute_coverage:
     evidence_refs: [ev:ts-blocknote-source]
 coverage_gaps:
   - id: gap:blocknote-error-paths
-    description: All error branches (BlockNoteScriptError, BlockNoteEmptyOutputError, BrokenPipeError, asyncio.TimeoutError, and the "ERROR"/"EMPTY" sentinel) are untested.
-    severity: high
+    description: "Remaining untested error branches: ValueError from malformed hex/colon parsing and real-subprocess write()-raised BrokenPipeError; sentinel/empty-output/broken-pipe-drain/read-timeout/cleanup/kill are now covered by the 14 contract tests."
+    severity: low
     related_refs: [testplan:blocknote-error-handling]
-    evidence_refs: [ev:ts-blocknote-source]
+    evidence_refs: [ev:ts-blocknote-source, ev:ts-blocknote-tests]
   - id: gap:blocknote-migration
     description: migrate_story_in_batches (batch=250, continue-on-error, bulk_update) has no direct test and would run silently during migrations.
     severity: high
@@ -151,21 +151,25 @@ coverage_gaps:
     evidence_refs: [ev:ts-blocknote-tests]
 risk_to_test_priorities:
   - risk_ref: risk:subprocess-resource-exhaustion
+    risk_ref_status: unconfirmed
     priority: high
     rationale: Unbounded stdout (limit=sys.maxsize) and a spawned Node process per converter create a DoS/memory-exhaustion surface.
     related_refs: [testplan:blocknote-resource-guard]
     evidence_refs: [ev:ts-blocknote-source]
   - risk_ref: risk:conversion-data-loss
+    risk_ref_status: unconfirmed
     priority: high
     rationale: Conversion silently skips stories on BlockNoteScriptError during migration, risking silent description loss.
     related_refs: [testplan:blocknote-migration, testplan:blocknote-error-handling]
     evidence_refs: [ev:ts-blocknote-migration]
   - risk_ref: risk:cross-runtime-contract-drift
+    risk_ref_status: unconfirmed
     priority: medium
     rationale: The Python/Node JSONL contract (id/content in, id:hex out) and format dispatch are not contract-tested, so drift breaks conversion.
     related_refs: [testplan:blocknote-js-contract]
     evidence_refs: [ev:ts-blocknote-script]
   - risk_ref: risk:crdt-fidelity
+    risk_ref_status: unconfirmed
     priority: medium
     rationale: Failing to preserve Yjs data fidelity would corrupt collaborative stories without detection.
     related_refs: [testplan:blocknote-crdt-fidelity]

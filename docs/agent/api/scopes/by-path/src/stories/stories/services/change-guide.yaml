@@ -70,6 +70,20 @@ evidence:
     command: null
     observation: "import_export consumer uses BlockNoteConverter(source_format='md') and retries on RuntimeError/BlockNoteEmptyOutputError/DatabaseError — a regression surface for exception mapping changes."
     confidence: high
+  - id: ev:cg-blocknote-stage1-run
+    kind: command
+    path: ~/tenzu-back-evidence/blocknote-stage1.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest tests/stories/stories/test_service_blocknote.py -q -p no:cacheprovider
+    observation: "Post-stage-1 BlockNote contract suite: 14 passed in 11.83s with zero test-file diff."
+    confidence: high
+  - id: ev:cg-full-stage1-run
+    kind: command
+    path: ~/tenzu-back-evidence/refactor-stage1.log
+    symbol: null
+    command: docker compose run --rm tenzu-back-test pytest -q
+    observation: "Post-stage-1 full suite: 1574 passed, 1254 warnings in 27.59s."
+    confidence: high
 unknowns:
   - Whether ValueError from malformed hex/colon stdout should map to RuntimeError or BlockNoteScriptError is undecided; stage 2 must pick one and update contract:blocknote-exception-consistency.
   - Whether write()-raised BrokenPipeError can be provoked against a real subprocess remains untested; the current characterization test uses a fake stream.
@@ -77,11 +91,10 @@ unknowns:
 notes: >
   Refactor design for src/stories/stories/services/blocknote.py. Human review decision
   (2026-12-02): execute STAGE 1 ONLY — extract private helper functions and constants to
-  reduce convert() complexity. Stages 2 and 3 are deferred and recorded as follow-up
-  improvement items. Stage 1 must not change public exception types, return values,
-  conversion behavior, or process cleanup behavior, and must not modify or weaken
-  existing tests. This artifact contains no code edits; implementation routes through
-  the checklists below.
+  reduce convert() complexity. Stage 1 is implemented and verified (14/14 contract tests,
+  1574/1574 full suite; zero test-file diff). Stages 2 and 3 remain deferred and are
+  recorded as follow-up improvement items. Stage 1 changed no public exception types,
+  return values, conversion behavior, or process cleanup behavior.
 change_workflows:
   - id: blocknote-bugfix
     kind: bug_fix
@@ -162,6 +175,11 @@ doc_update_rules:
 refactor_design:
   id: blocknote-behavior-preserving-refactor
   decision: "Stage 1 only (2026-12-02 human review); stages 2-3 deferred as follow-up improvement items."
+  implementation_status:
+    stage: 1
+    status: done
+    note: "Private helpers (_write_request, _read_response, _parse_response) and module constants (TIMEOUT_SECONDS, NODE_MAX_OLD_SPACE_SIZE_MB) extracted; behavior verified equivalent by val-run-blocknote-stage1 and val-run-full-suite-stage1."
+    evidence_refs: [ev:cg-blocknote-stage1-run, ev:cg-full-stage1-run]
   design_issue_refs:
     - issue:blocknote-close-process-unawaited-communicate
     - contract:blocknote-exception-consistency
@@ -243,14 +261,16 @@ checklists:
       - order: 0
         name: Baseline freeze
         decision: approved
+        status: done
         description: "Re-run command:pytest-blocknote (expect 14 passed) and command:pytest (expect 1574 passed); compare against val-run-blocknote-contract-before and val-run-full-suite-refactor-before. No code change."
         validation_refs: [command:pytest-blocknote, command:pytest, val-run-blocknote-contract-before, val-run-full-suite-refactor-before]
         rollback: none
       - order: 1
         name: Mechanical extraction (no semantics)
         decision: approved
+        status: done
         description: "Split convert() into private helper functions (write request, read response, parse response) inside blocknote.py; hoist TIMEOUT=5 and --max-old-space-size=4096 to module constants with identical defaults. Keep helpers in the services layer (rule:intra-app-layering), do not touch commons/base (rule:shared-agnostic). Public exception types, return signature, conversion behavior and process cleanup behavior stay byte-for-byte identical; no test files are modified."
-        validation_refs: [command:pytest-blocknote, command:pytest]
+        validation_refs: [command:pytest-blocknote, command:pytest, val-run-blocknote-stage1, val-run-full-suite-stage1]
         rollback: git revert stage commit
       - order: 2
         name: Exception mapping consolidation (must_resolve)
@@ -267,10 +287,11 @@ checklists:
       - order: 4
         name: Full regression and artifact update (stage 1 scope)
         decision: approved
+        status: done
         description: "After stage 1: run command:pytest (expect 1574+ passed) and command:makemigrations-check; verify import_export consumer tests; update repo:validation-baseline with post-stage-1 validation_runs only. Keep contracts/invariants/design-issues/testing-strategy unchanged (stages 2-3 deferred; contract:blocknote-exception-consistency stays must_resolve and issue:blocknote-close-process-unawaited-communicate stays open)."
-        validation_refs: [command:pytest, command:makemigrations-check]
+        validation_refs: [command:pytest, command:makemigrations-check, val-run-full-suite-stage1]
         rollback: git revert stage commit
-    evidence_refs: [ev:cg-blocknote-source, ev:cg-blocknote-tests, ev:cg-blocknote-run, ev:cg-full-run]
+    evidence_refs: [ev:cg-blocknote-source, ev:cg-blocknote-tests, ev:cg-blocknote-run, ev:cg-full-run, ev:cg-blocknote-stage1-run, ev:cg-full-stage1-run]
   - id: checklist:blocknote-rollback
     order: 2
     title: "BlockNote stage 1 rollback procedure"
@@ -289,15 +310,15 @@ checklists:
   - id: checklist:blocknote-final-verification
     order: 3
     title: "BlockNote stage 1 final verification"
-    status: planned
+    status: done
     steps:
       - order: 0
         name: Characterization gate
         description: "command:pytest-blocknote passes with the same 14 items and zero test-file diff; no characterization test was modified or weakened."
       - order: 1
         name: Full suite gate
-        description: "command:pytest passes (1574+ passed); warnings stay at the triaged baseline of 1256 or fewer."
+        description: "command:pytest passes (1574+ passed); warnings stay at 1254 or fewer."
       - order: 2
         name: Behavior equivalence gate
         description: "Public exception types, return signature, conversion behavior and process cleanup behavior unchanged (contracts/invariants untouched); flow:collaboration-edit Yjs bytes and import_export tests green."
-    evidence_refs: [ev:cg-blocknote-run, ev:cg-full-run, ev:cg-import-export-consumer]
+    evidence_refs: [ev:cg-blocknote-stage1-run, ev:cg-full-stage1-run, ev:cg-blocknote-run, ev:cg-full-run, ev:cg-import-export-consumer]

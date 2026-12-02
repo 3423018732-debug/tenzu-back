@@ -133,6 +133,13 @@ evidence:
     command: null
     observation: Importation model with origin_type (Tenzu/Taiga/Trello), status lifecycle, JSON pending_invites/extra_data, obfuscated source file.
     confidence: high
+  - id: ev:dm-notifications
+    kind: symbol
+    path: src/notifications/models.py
+    symbol: Notification
+    command: null
+    observation: "Notification extends BaseDBModel + CreatedMetaInfoMixin; type CharField(500), owner FK to users.User (CASCADE), read_at DateTimeField (nullable), content JSONField (DjangoJSONEncoder); indexes on owner and (owner, read_at)."
+    confidence: high
 unknowns:
   - No formal data classification labels (e.g., PII vs. internal) exist in code; classification inferred from field semantics.
   - No explicit retention policy beyond deleted-object retention (90 days) and expired user/token cleanup crons; general record retention is undocumented.

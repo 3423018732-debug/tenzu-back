@@ -49,98 +49,98 @@ scopes:
     name: Projects
     kind: domain
     description: Project spaces, memberships, and invitations.
-    docs_path: docs/agent/api/scopes/by-domain/projects/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:projects]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:stories
     name: Stories
     kind: domain
     description: Tickets/stories with assignments, comments, attachments, and tags.
-    docs_path: docs/agent/api/scopes/by-domain/stories/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:stories]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:workflows
     name: Workflows
     kind: domain
     description: Board statuses and workflow definitions backing kanban.
-    docs_path: docs/agent/api/scopes/by-domain/workflows/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:workflows]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:workspaces
     name: Workspaces
     kind: domain
     description: Top-level workspace organization with memberships and invitations.
-    docs_path: docs/agent/api/scopes/by-domain/workspaces/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:workspaces]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:users
     name: Users
     kind: domain
     description: User accounts, profile, events.
-    docs_path: docs/agent/api/scopes/by-domain/users/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:users]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:auth
     name: Auth
     kind: domain
     description: JWT and social/OIDC/SAML/LDAP authentication.
-    docs_path: docs/agent/api/scopes/by-domain/auth/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:auth]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:notifications
     name: Notifications
     kind: domain
     description: Notification events and delivery.
-    docs_path: docs/agent/api/scopes/by-domain/notifications/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:notifications]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:feeds
     name: Feeds
     kind: domain
     description: Activity feeds and feed items.
-    docs_path: docs/agent/api/scopes/by-domain/feeds/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:feeds]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:import_export
     name: Import/Export
     kind: domain
     description: Data import and export flows.
-    docs_path: docs/agent/api/scopes/by-domain/import_export/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:import_export]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:attachments
     name: Attachments
     kind: domain
     description: File attachments for stories.
-    docs_path: docs/agent/api/scopes/by-domain/attachments/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:attachments]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:comments
     name: Comments
     kind: domain
     description: Comments on stories.
-    docs_path: docs/agent/api/scopes/by-domain/comments/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:comments]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:events
     name: Events
     kind: domain
     description: Real-time events / pubsub (channels + redis).
-    docs_path: docs/agent/api/scopes/by-domain/events/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:events]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:tasksqueue
     name: Task queue
     kind: domain
     description: Background jobs via procrastinate.
-    docs_path: docs/agent/api/scopes/by-domain/tasksqueue/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:tasksqueue]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:system
     name: System
     kind: domain
     description: System endpoints including healthcheck.
-    docs_path: docs/agent/api/scopes/by-domain/system/scopes.yaml
+    docs_path: docs/agent/api/repo/scopes.yaml
     owners: [scope:system]
     evidence_refs: [ev:scopes-api-registration]
   - id: scope:src/stories/stories/services
